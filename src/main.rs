@@ -1,6 +1,9 @@
 //! Native CLI entrypoint for matcher search, network, metric, and database utilities.
 
 #[cfg(not(target_arch = "wasm32"))]
+mod sirius;
+
+#[cfg(not(target_arch = "wasm32"))]
 use std::env;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, IsTerminal, Write};
@@ -362,7 +365,8 @@ where
     let _exe = args.next();
     let Some(command) = args.next() else {
         return Err(
-            "usage: spectral-matcher <serve|search|network|consensus|metrics|db> ...".to_string(),
+            "usage: spectral-matcher <serve|search|network|consensus|import-sirius|metrics|db> ..."
+                .to_string(),
         );
     };
     match command.as_str() {
@@ -381,6 +385,10 @@ where
         "consensus" => {
             let path = parse_config_arg(args)?;
             run_consensus_config(Path::new(&path))
+        }
+        "import-sirius" => {
+            let path = parse_config_arg(args)?;
+            sirius::run(Path::new(&path)).map_err(|error| format!("{error:#}"))
         }
         "metrics" => {
             if args.next().is_some() {

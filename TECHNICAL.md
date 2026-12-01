@@ -28,6 +28,7 @@ cargo run -- serve
 cargo run -- network --config path/to/network.toml
 cargo run -- search --config path/to/search.toml
 cargo run -- consensus --config path/to/consensus.toml
+cargo run -- import-sirius --config path/to/sirius.toml
 cargo run -- metrics
 cargo run -- db list
 cargo run -- db download <database-id>
@@ -282,6 +283,23 @@ Behavior:
 - preserves singleton winners when only one library supports the annotation
 
 The merged JSON keeps provenance for each winning annotation, including the supporting libraries, best rank per input, representative structure metadata, and whether the agreement is exact-structure consensus or only short-InChIKey/scaffold consensus.
+
+## Import SIRIUS structure candidates offline
+
+Export **all hits** as `structure_identifications_all.tsv` from [SIRIUS 6](https://v6.docs.sirius-ms.io/io/#summary-files). A top-hit or top-k export omits candidates that the importer cannot recover. Create `submitted.tsv` from the IDs actually submitted in the same batch. Use a single column headed `mappingFeatureId` with one unique ID per row. Keep IDs as text, including leading zeros.
+
+```toml
+output_dir = "out"
+
+[[jobs]]
+name = "standards"
+submitted_features_tsv = "submitted.tsv"
+structures_tsv = "structure_identifications_all.tsv"
+```
+
+Run `spectral-matcher import-sirius --config sirius.toml` from the directory containing the inputs. Read `out/standards/candidates.json` or set `output_json` on the job to choose a path. The `features` object maps each submitted ID to its list of structures in source order. Each structure contains the numeric `structurePerIdRank` and the source text of `CSI:FingerIDScore`, `InChIkey2D` and `formulaId`. Keeping scores as text preserves the reported decimal precision. Additional columns are ignored.
+
+A submitted ID with no returned structures maps to `[]`, including when the summary contains only its header. This does not establish whether the SIRIUS job succeeded. Unsubmitted IDs are absent. A missing summary, duplicate submitted ID, or candidate with a blank or unsubmitted ID causes an input error. Check the submission record against the original batch before retrying.
 
 ## Load Results In spectral-network-gui
 
