@@ -31,6 +31,35 @@ fn write_file(path: &PathBuf, contents: &str) {
 const STRUCTURE_HEADER: &str =
     "mappingFeatureId\tstructurePerIdRank\tCSI:FingerIDScore\tInChIkey2D\tformulaId\tname\n";
 
+fn sirius_directory() -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("sirius-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+/// Reads the small JSON artifact produced from at most two fixture candidates.
+fn sirius_fixture_artifact(path: &std::path::Path) -> serde_json::Value {
+    use std::io::Read;
+
+    const MAX_BYTES: u16 = 4096;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .unwrap()
+        .take(u64::from(MAX_BYTES) + 1)
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert!(
+        bytes.len() <= usize::from(MAX_BYTES),
+        "oversized fixture output"
+    );
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 fn sirius_import(directory: &std::path::Path, submitted: &str, rows: &str) -> std::process::Output {
     fs::write(directory.join("submitted.tsv"), submitted).unwrap();
     fs::write(directory.join("structures.tsv"), rows).unwrap();
@@ -48,15 +77,14 @@ fn sirius_import(directory: &std::path::Path, submitted: &str, rows: &str) -> st
 
 #[test]
 fn sirius_import_preserves_all_candidates_by_exact_submission_id() {
-    let directory = temp_dir("sirius_candidates");
+    let scratch = sirius_directory();
+    let directory = scratch.path();
     let rows = format!(
         "{STRUCTURE_HEADER}007\t1\t-3.500\tAAAAAAAAAAAAAA\t11\tfirst\n007\t2\t-3.750\tBBBBBBBBBBBBBB\t11\tsecond\n"
     );
-    let result = sirius_import(&directory, "mappingFeatureId\n007\n7\n", &rows);
+    let result = sirius_import(directory, "mappingFeatureId\n007\n7\n", &rows);
     assert!(result.status.success(), "{result:?}");
-    let artifact: serde_json::Value =
-        serde_json::from_slice(&fs::read(directory.join("out/sample/candidates.json")).unwrap())
-            .unwrap();
+    let artifact = sirius_fixture_artifact(&directory.join("out/sample/candidates.json"));
     assert_eq!(
         artifact,
         serde_json::json!({"features": {
@@ -67,40 +95,38 @@ fn sirius_import_preserves_all_candidates_by_exact_submission_id() {
             "7": []
         }})
     );
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn sirius_import_distinguishes_empty_summary_from_missing_summary() {
-    let directory = temp_dir("sirius_empty");
-    let result = sirius_import(&directory, "mappingFeatureId\n007\n", STRUCTURE_HEADER);
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let result = sirius_import(directory, "mappingFeatureId\n007\n", STRUCTURE_HEADER);
     assert!(result.status.success(), "{result:?}");
     let output = directory.join("out/sample/candidates.json");
-    let artifact: serde_json::Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    let artifact = sirius_fixture_artifact(&output);
     assert_eq!(artifact, serde_json::json!({"features": {"007": []}}));
 
     fs::remove_file(output).unwrap();
     fs::remove_file(directory.join("structures.tsv")).unwrap();
     let missing = Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
-        .current_dir(&directory)
+        .current_dir(directory)
         .args(["import-sirius", "--config", "config.toml"])
         .output()
         .unwrap();
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("structures.tsv"));
     assert!(!directory.join("out/sample/candidates.json").exists());
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn sirius_import_retains_ties_formula_hypotheses_and_source_order() {
-    let directory = temp_dir("sirius_ties");
+    let scratch = sirius_directory();
+    let directory = scratch.path();
     let rows = "formulaId\tInChIkey2D\tmappingFeatureId\tCSI:FingerIDScore\tstructurePerIdRank\n0012\tAAAAAAAAAAAAAA\t 007\t-3.500\t4\n0011\tAAAAAAAAAAAAAA\t 007\t-3.500\t2\n";
-    let result = sirius_import(&directory, "mappingFeatureId\n 007\n", rows);
+    let result = sirius_import(directory, "mappingFeatureId\n 007\n", rows);
     assert!(result.status.success(), "{result:?}");
-    let artifact: serde_json::Value =
-        serde_json::from_slice(&fs::read(directory.join("out/sample/candidates.json")).unwrap())
-            .unwrap();
+    let artifact = sirius_fixture_artifact(&directory.join("out/sample/candidates.json"));
     assert_eq!(
         artifact["features"][" 007"],
         serde_json::json!([
@@ -108,12 +134,12 @@ fn sirius_import_retains_ties_formula_hypotheses_and_source_order() {
             {"structurePerIdRank": 2, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "0011"}
         ])
     );
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn sirius_import_rejects_ambiguous_or_unknown_identifiers_and_invalid_headers() {
-    let directory = temp_dir("sirius_invalid");
+    let scratch = sirius_directory();
+    let directory = scratch.path();
     for (submitted, candidate, expected) in [
         (
             "007\n007\n",
@@ -125,18 +151,17 @@ fn sirius_import_rejects_ambiguous_or_unknown_identifiers_and_invalid_headers() 
         ("007\n", "  ", "row 2: blank mappingFeatureId"),
     ] {
         let rows = format!("{STRUCTURE_HEADER}{candidate}\t1\t-3.500\tAAAAAAAAAAAAAA\t11\tfirst\n");
-        let result = sirius_import(&directory, &format!("mappingFeatureId\n{submitted}"), &rows);
+        let result = sirius_import(directory, &format!("mappingFeatureId\n{submitted}"), &rows);
         assert!(!result.status.success());
         assert!(
             String::from_utf8_lossy(&result.stderr).contains(expected),
             "{result:?}"
         );
     }
-    let result = sirius_import(&directory, "mappingFeatureId\n007\n", "mappingFeatureId\n");
+    let result = sirius_import(directory, "mappingFeatureId\n007\n", "mappingFeatureId\n");
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("missing structurePerIdRank column"));
     assert!(!directory.join("out/sample/candidates.json").exists());
-    fs::remove_dir_all(directory).unwrap();
 }
 
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
