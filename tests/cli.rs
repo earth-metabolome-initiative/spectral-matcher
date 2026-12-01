@@ -28,6 +28,117 @@ fn write_file(path: &PathBuf, contents: &str) {
     fs::write(path, contents).expect("write file");
 }
 
+const STRUCTURE_HEADER: &str =
+    "mappingFeatureId\tstructurePerIdRank\tCSI:FingerIDScore\tInChIkey2D\tformulaId\tname\n";
+
+fn sirius_import(directory: &std::path::Path, submitted: &str, rows: &str) -> std::process::Output {
+    fs::write(directory.join("submitted.tsv"), submitted).unwrap();
+    fs::write(directory.join("structures.tsv"), rows).unwrap();
+    fs::write(
+        directory.join("config.toml"),
+        "output_dir = 'out'\n[[jobs]]\nname = 'sample'\nsubmitted_features_tsv = 'submitted.tsv'\nstructures_tsv = 'structures.tsv'\n",
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["import-sirius", "--config", "config.toml"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn sirius_import_preserves_all_candidates_by_exact_submission_id() {
+    let directory = temp_dir("sirius_candidates");
+    let rows = format!(
+        "{STRUCTURE_HEADER}007\t1\t-3.500\tAAAAAAAAAAAAAA\t11\tfirst\n007\t2\t-3.750\tBBBBBBBBBBBBBB\t11\tsecond\n"
+    );
+    let result = sirius_import(&directory, "mappingFeatureId\n007\n7\n", &rows);
+    assert!(result.status.success(), "{result:?}");
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join("out/sample/candidates.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        artifact,
+        serde_json::json!({"features": {
+            "007": [
+                {"structurePerIdRank": 1, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "11"},
+                {"structurePerIdRank": 2, "CSI:FingerIDScore": "-3.750", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "11"}
+            ],
+            "7": []
+        }})
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn sirius_import_distinguishes_empty_summary_from_missing_summary() {
+    let directory = temp_dir("sirius_empty");
+    let result = sirius_import(&directory, "mappingFeatureId\n007\n", STRUCTURE_HEADER);
+    assert!(result.status.success(), "{result:?}");
+    let output = directory.join("out/sample/candidates.json");
+    let artifact: serde_json::Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    assert_eq!(artifact, serde_json::json!({"features": {"007": []}}));
+
+    fs::remove_file(output).unwrap();
+    fs::remove_file(directory.join("structures.tsv")).unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(&directory)
+        .args(["import-sirius", "--config", "config.toml"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("structures.tsv"));
+    assert!(!directory.join("out/sample/candidates.json").exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn sirius_import_retains_ties_formula_hypotheses_and_source_order() {
+    let directory = temp_dir("sirius_ties");
+    let rows = "formulaId\tInChIkey2D\tmappingFeatureId\tCSI:FingerIDScore\tstructurePerIdRank\n0012\tAAAAAAAAAAAAAA\t 007\t-3.500\t4\n0011\tAAAAAAAAAAAAAA\t 007\t-3.500\t2\n";
+    let result = sirius_import(&directory, "mappingFeatureId\n 007\n", rows);
+    assert!(result.status.success(), "{result:?}");
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join("out/sample/candidates.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        artifact["features"][" 007"],
+        serde_json::json!([
+            {"structurePerIdRank": 4, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "0012"},
+            {"structurePerIdRank": 2, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "0011"}
+        ])
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn sirius_import_rejects_ambiguous_or_unknown_identifiers_and_invalid_headers() {
+    let directory = temp_dir("sirius_invalid");
+    for (submitted, candidate, expected) in [
+        (
+            "007\n007\n",
+            "007",
+            "row 3: duplicate submitted mappingFeatureId",
+        ),
+        ("007\n", "7", "row 2: unsubmitted mappingFeatureId \"7\""),
+        ("007\n", "", "row 2: blank mappingFeatureId"),
+        ("007\n", "  ", "row 2: blank mappingFeatureId"),
+    ] {
+        let rows = format!("{STRUCTURE_HEADER}{candidate}\t1\t-3.500\tAAAAAAAAAAAAAA\t11\tfirst\n");
+        let result = sirius_import(&directory, &format!("mappingFeatureId\n{submitted}"), &rows);
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+    }
+    let result = sirius_import(&directory, "mappingFeatureId\n007\n", "mappingFeatureId\n");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("missing structurePerIdRank column"));
+    assert!(!directory.join("out/sample/candidates.json").exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
 fn sample_mgf(name: &str) -> String {
     format!(
