@@ -164,6 +164,53 @@ fn sirius_import_rejects_ambiguous_or_unknown_identifiers_and_invalid_headers() 
     assert!(!directory.join("out/sample/candidates.json").exists());
 }
 
+#[test]
+fn sirius_import_keeps_candidates_after_a_literal_quotation_mark() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let rows = format!(
+        "{STRUCTURE_HEADER}007\t1\t-3.500\tAAAAAAAAAAAAAA\t11\t\"Literal opening quote\n007\t2\t-3.750\tBBBBBBBBBBBBBB\t11\tLiteral closing quote\"\n"
+    );
+    let result = sirius_import(directory, "mappingFeatureId\n007\n", &rows);
+    assert!(result.status.success(), "{result:?}");
+    let artifact = sirius_fixture_artifact(&directory.join("out/sample/candidates.json"));
+    assert_eq!(
+        artifact,
+        serde_json::json!({"features": {"007": [
+            {"structurePerIdRank": 1, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "11"},
+            {"structurePerIdRank": 2, "CSI:FingerIDScore": "-3.750", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "11"}
+        ]}})
+    );
+}
+
+#[test]
+fn sirius_import_reads_a_quote_strings_export_without_escaped_quotation_marks() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let rows = "\"mappingFeatureId\"\t\"structurePerIdRank\"\t\"CSI:FingerIDScore\"\t\"InChIkey2D\"\t\"formulaId\"\t\"name\"\n\"007\"\t1\t-3.500\t\"AAAAAAAAAAAAAA\"\t\"11\"\t\"Literal closing quote\"\"\n\"007\"\t2\t-3.750\t\"BBBBBBBBBBBBBB\"\t\"11\"\t\"\"Literal opening quote\"\n";
+    let result = sirius_import(directory, "mappingFeatureId\n007\n", rows);
+    assert!(result.status.success(), "{result:?}");
+    let artifact = sirius_fixture_artifact(&directory.join("out/sample/candidates.json"));
+    assert_eq!(
+        artifact,
+        serde_json::json!({"features": {"007": [
+            {"structurePerIdRank": 1, "CSI:FingerIDScore": "-3.500", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "11"},
+            {"structurePerIdRank": 2, "CSI:FingerIDScore": "-3.750", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "11"}
+        ]}})
+    );
+}
+
+#[test]
+fn sirius_import_rejects_a_text_value_containing_a_tab() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let rows = format!("{STRUCTURE_HEADER}007\t1\t-3.500\tAAAAAAAAAAAAAA\t11\t\"with\ttab\"\n");
+    let result = sirius_import(directory, "mappingFeatureId\n007\n", &rows);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("structures.tsv"));
+    assert!(!directory.join("out/sample/candidates.json").exists());
+}
+
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
 fn sample_mgf(name: &str) -> String {
     format!(

@@ -299,6 +299,8 @@ structures_tsv = "structure_identifications_all.tsv"
 
 Run `spectral-matcher import-sirius --config sirius.toml` from the directory containing the inputs. Read `out/standards/candidates.json` or set `output_json` on the job to choose a path. The `features` object maps each submitted ID to its list of structures in source order. Each structure contains the numeric `structurePerIdRank` and the source text of `CSI:FingerIDScore`, `InChIkey2D` and `formulaId`. Keeping scores as text preserves the reported decimal precision. Additional columns are ignored.
 
+The summary is read as tab-separated text in which a quotation mark is ordinary data, as SIRIUS writes it. A `--quote-strings` export is also accepted. A text value containing a tab cannot be told apart from its neighbours and stops the import with the record number and field counts.
+
 A submitted ID with no returned structures maps to `[]`, including when the summary contains only its header. This does not establish whether the SIRIUS job succeeded. Unsubmitted IDs are absent. A missing summary, duplicate submitted ID, or candidate with a blank or unsubmitted ID causes an input error. Check the submission record against the original batch before retrying.
 
 ## Load Results In spectral-network-gui
