@@ -21,7 +21,7 @@ target
 #.idea/
 
 # Fixtures
-fixtures
+/fixtures
 out
 
 # Locally supplied spectra, databases, metadata, and private configurations
