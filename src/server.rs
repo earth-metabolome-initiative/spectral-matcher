@@ -232,7 +232,7 @@ fn handle_request(request: HttpRequest, state: &Arc<ServerState>) -> Vec<u8> {
                     },
                     move || progress_for_cancel.is_cancelled(),
                 )
-                .map(MatcherJobResult::Network)
+                .map(|artifact| MatcherJobResult::Network(Box::new(artifact)))
             }),
             Err(err) => error_response(400, &err),
         },
@@ -247,25 +247,24 @@ fn handle_request(request: HttpRequest, state: &Arc<ServerState>) -> Vec<u8> {
                     },
                     move || progress_for_cancel.is_cancelled(),
                 )
-                .map(MatcherJobResult::LibrarySearch)
+                .map(|artifact| MatcherJobResult::LibrarySearch(Box::new(artifact)))
             }),
             Err(err) => error_response(400, &err),
         },
         _ => {
-            if request.method == "GET" {
-                if let Some(job_id) = request.path.strip_prefix("/v1/jobs/") {
-                    if let Some(id) = job_id.strip_suffix("/result") {
-                        return get_job_result_response(state, id);
-                    }
-                    return get_job_status_response(state, job_id);
+            if request.method == "GET"
+                && let Some(job_id) = request.path.strip_prefix("/v1/jobs/")
+            {
+                if let Some(id) = job_id.strip_suffix("/result") {
+                    return get_job_result_response(state, id);
                 }
+                return get_job_status_response(state, job_id);
             }
-            if request.method == "POST" {
-                if let Some(job_id) = request.path.strip_prefix("/v1/jobs/")
-                    && let Some(id) = job_id.strip_suffix("/cancel")
-                {
-                    return cancel_job_response(state, id);
-                }
+            if request.method == "POST"
+                && let Some(job_id) = request.path.strip_prefix("/v1/jobs/")
+                && let Some(id) = job_id.strip_suffix("/cancel")
+            {
+                return cancel_job_response(state, id);
             }
             error_response(404, "not found")
         }

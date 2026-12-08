@@ -480,7 +480,7 @@ fn download_database_selection(selection: &str, output_dir: &Path) -> Result<(),
 
     for database in databases {
         let interactive = io::stderr().is_terminal();
-        let pb = build_download_progress_bar(&database.name);
+        let pb = build_download_progress_bar(database.name);
         let mut known_total = None;
         let path = download_spectral_database(&database, output_dir, |downloaded, total| {
             if total != known_total {
