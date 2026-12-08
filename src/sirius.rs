@@ -65,11 +65,33 @@ fn submissions(path: &Path) -> Result<Artifact> {
     Ok(Artifact { features })
 }
 
-fn column(headers: &csv::StringRecord, name: &str) -> Result<usize> {
+/// Opens a SIRIUS summary, whose writer never escapes a quotation mark inside a value.
+fn open_summary(path: &Path) -> csv::Result<csv::Reader<std::fs::File>> {
+    csv::ReaderBuilder::new()
+        .delimiter(b'\t')
+        .quoting(false)
+        .from_path(path)
+}
+
+/// Strips the pair of quotation marks that SIRIUS `--quote-strings` wraps around a text value.
+fn unwrapped(field: &str) -> Option<&str> {
+    field.strip_prefix('"')?.strip_suffix('"')
+}
+
+/// Returns a text value as SIRIUS held it. A null stays bare in a quoted summary.
+fn text(field: &str, quoted: bool) -> &str {
+    if quoted {
+        unwrapped(field).unwrap_or(field)
+    } else {
+        field
+    }
+}
+
+fn column(headers: &csv::StringRecord, name: &str, quoted: bool) -> Result<usize> {
     let mut indices = headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| *header == name);
+        .filter(|(_, header)| text(header, quoted) == name);
     let (index, _) = indices
         .next()
         .with_context(|| format!("missing {name} column"))?;
@@ -78,18 +100,19 @@ fn column(headers: &csv::StringRecord, name: &str) -> Result<usize> {
 }
 
 fn import_rows(path: &Path, artifact: &mut Artifact) -> Result<()> {
-    let mut table = open_table(path)?;
+    let mut table = open_summary(path)?;
     let headers = table.headers()?;
-    let feature = column(headers, "mappingFeatureId")?;
-    let rank = column(headers, "structurePerIdRank")?;
-    let score = column(headers, "CSI:FingerIDScore")?;
-    let connectivity = column(headers, "InChIkey2D")?;
-    let formula = column(headers, "formulaId")?;
+    let quoted = headers.iter().all(|header| unwrapped(header).is_some());
+    let feature = column(headers, "mappingFeatureId", quoted)?;
+    let rank = column(headers, "structurePerIdRank", quoted)?;
+    let score = column(headers, "CSI:FingerIDScore", quoted)?;
+    let connectivity = column(headers, "InChIkey2D", quoted)?;
+    let formula = column(headers, "formulaId", quoted)?;
     let mut record = csv::StringRecord::new();
     let mut row = 1;
     while table.read_record(&mut record)? {
         row += 1;
-        let identifier = &record[feature];
+        let identifier = text(&record[feature], quoted);
         ensure!(
             !identifier.trim().is_empty(),
             "row {row}: blank mappingFeatureId"
@@ -109,19 +132,15 @@ fn import_rows(path: &Path, artifact: &mut Artifact) -> Result<()> {
             record[score].parse::<f64>().is_ok_and(f64::is_finite),
             "row {row}: invalid CSI:FingerIDScore"
         );
-        ensure!(
-            !record[connectivity].trim().is_empty(),
-            "row {row}: blank InChIkey2D"
-        );
-        ensure!(
-            !record[formula].trim().is_empty(),
-            "row {row}: blank formulaId"
-        );
+        let structure = text(&record[connectivity], quoted);
+        ensure!(!structure.trim().is_empty(), "row {row}: blank InChIkey2D");
+        let formula_id = text(&record[formula], quoted);
+        ensure!(!formula_id.trim().is_empty(), "row {row}: blank formulaId");
         candidates.push(Candidate {
             rank: source_rank,
             score: record[score].to_owned(),
-            connectivity: record[connectivity].to_owned(),
-            formula_id: record[formula].to_owned(),
+            connectivity: structure.to_owned(),
+            formula_id: formula_id.to_owned(),
         });
     }
     Ok(())
