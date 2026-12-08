@@ -239,7 +239,7 @@ fn finalize_group(
         return None;
     }
 
-    support_hits.sort_by(|left, right| left.input_index.cmp(&right.input_index));
+    support_hits.sort_by_key(|hit| hit.input_index);
     let support_count = support_hits.len();
     let support_libraries = support_hits
         .iter()

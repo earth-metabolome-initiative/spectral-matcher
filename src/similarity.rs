@@ -176,6 +176,7 @@ impl MetricIndex {
     }
 
     /// Builds a search index that prunes incompatible precursors before fragment scoring.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new_for_search(
         params: ComputeParams,
         library: &[SpectrumRecord],

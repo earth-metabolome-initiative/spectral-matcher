@@ -38,9 +38,9 @@ use crate::network::PairScore;
 use crate::network::build_network;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::network::{SelectedNeighbor, build_network_from_selected_neighbors};
+use crate::similarity::{ComputeParams, MetricScorer, preprocess_spectra_for_metric};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::similarity::MetricIndexSearchState;
-use crate::similarity::{ComputeParams, MetricIndex, MetricScorer, preprocess_spectra_for_metric};
+use crate::similarity::{MetricIndex, MetricIndexSearchState};
 use crate::taxonomy::{LotusMetadataIndex, ResolvedLotusQuery, short_inchikey_from_record};
 
 /// Parameters controlling library-search filtering and final ranking.
@@ -411,11 +411,13 @@ pub fn search_library(
                 &params,
                 &index,
                 &scratch,
-                total,
-                done,
+                ScoringProgress {
+                    total,
+                    done,
+                    on_progress: &|_, _, _| {},
+                    is_cancelled: &|| false,
+                },
                 cancel,
-                &|_, _, _| {},
-                &|| false,
             )?
         } else {
             let scorer = MetricScorer::new(params.compute)?;
@@ -424,11 +426,13 @@ pub fn search_library(
                 &library,
                 &params,
                 &scorer,
-                total,
-                done,
+                ScoringProgress {
+                    total,
+                    done,
+                    on_progress: &|_, _, _| {},
+                    is_cancelled: &|| false,
+                },
                 cancel,
-                &|_, _, _| {},
-                &|| false,
             )?
         }
         .ok_or_else(|| "search was unexpectedly cancelled".to_string())?;
@@ -457,7 +461,7 @@ pub fn search_library(
 pub fn build_network_artifact(request: NetworkRequest) -> Result<NetworkArtifact, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        return build_network_artifact_with_progress(request, |_, _, _| {}, || false);
+        build_network_artifact_with_progress(request, |_, _, _| {}, || false)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -512,7 +516,7 @@ pub fn build_network_artifact(request: NetworkRequest) -> Result<NetworkArtifact
 pub fn run_search_request(request: SearchRequest) -> Result<SearchArtifact, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        return run_search_request_with_progress(request, |_, _, _| {}, || false);
+        run_search_request_with_progress(request, |_, _, _| {}, || false)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -596,15 +600,19 @@ where
         &request.source_label,
         request.mgf_text.as_deref(),
         request.mgf_path.as_deref(),
-        &request.parse.identifier,
-        request.parse.min_peaks,
-        request.parse.max_peaks,
-        missing_precursor_policy,
+        SpectraSelection {
+            identifier: &request.parse.identifier,
+            min_peaks: request.parse.min_peaks,
+            max_peaks: request.parse.max_peaks,
+            missing_precursor_policy,
+        },
         &on_progress,
     )?;
 
     let spectra = preprocess_spectra_for_metric(loaded.spectra.clone(), request.build.compute)?;
-    let total = total_network_pairs(spectra.len()) as u64;
+    let pairs = total_network_pairs(spectra.len());
+    // A pair count fits `u64` on every supported target, where `usize` has at most 64 bits.
+    let total = pairs as u64;
     let done = Arc::new(AtomicUsize::new(0));
     on_progress(JobProgressStage::Scoring, 0, total);
     let selected_neighbors =
@@ -615,10 +623,12 @@ where
                 request.build.threshold.clamp(0.0, 1.0),
                 request.build.min_matched_peaks.max(1),
                 request.build.top_k.max(1),
-                total as usize,
-                Arc::clone(&done),
-                &on_progress,
-                &is_cancelled,
+                ScoringProgress {
+                    total: pairs,
+                    done: Arc::clone(&done),
+                    on_progress: &on_progress,
+                    is_cancelled: &is_cancelled,
+                },
             )?
         } else {
             let scorer = MetricScorer::new(request.build.compute)?;
@@ -628,10 +638,12 @@ where
                 request.build.threshold.clamp(0.0, 1.0),
                 request.build.min_matched_peaks.max(1),
                 request.build.top_k.max(1),
-                total as usize,
-                Arc::clone(&done),
-                &on_progress,
-                &is_cancelled,
+                ScoringProgress {
+                    total: pairs,
+                    done: Arc::clone(&done),
+                    on_progress: &on_progress,
+                    is_cancelled: &is_cancelled,
+                },
             )?
         };
     on_progress(
@@ -680,10 +692,12 @@ where
         &request.query_source_label,
         request.query_mgf_text.as_deref(),
         request.query_mgf_path.as_deref(),
-        request.parse.query_identifier(),
-        request.parse.min_peaks,
-        request.parse.max_peaks,
-        request.parse.missing_precursor_mz,
+        SpectraSelection {
+            identifier: request.parse.query_identifier(),
+            min_peaks: request.parse.min_peaks,
+            max_peaks: request.parse.max_peaks,
+            missing_precursor_policy: request.parse.missing_precursor_mz,
+        },
         &on_progress,
     )?;
 
@@ -730,24 +744,28 @@ where
             &search_params,
             index,
             scratch,
-            total,
-            Arc::clone(&done),
+            ScoringProgress {
+                total,
+                done: Arc::clone(&done),
+                on_progress: &on_progress,
+                is_cancelled: &is_cancelled,
+            },
             cancel,
-            &on_progress,
-            &is_cancelled,
         )?
     } else {
         let scorer = MetricScorer::new(search_params.compute)?;
         score_query_library_pairs(
             &queries_processed,
-            &library_processed,
+            library_processed,
             &search_params,
             &scorer,
-            total,
-            Arc::clone(&done),
+            ScoringProgress {
+                total,
+                done: Arc::clone(&done),
+                on_progress: &on_progress,
+                is_cancelled: &is_cancelled,
+            },
             cancel,
-            &on_progress,
-            &is_cancelled,
         )?
     }
     .ok_or_else(|| "search was unexpectedly cancelled".to_string())?;
@@ -896,10 +914,12 @@ where
         &request.library_source_label,
         request.library_mgf_text.as_deref(),
         None,
-        identifier,
-        request.parse.min_peaks,
-        request.parse.max_peaks,
-        request.parse.missing_precursor_mz,
+        SpectraSelection {
+            identifier,
+            min_peaks: request.parse.min_peaks,
+            max_peaks: request.parse.max_peaks,
+            missing_precursor_policy: request.parse.missing_precursor_mz,
+        },
         on_progress,
     )?;
     prepare_loaded_library(Arc::new(loaded), request.search.compute)
@@ -919,6 +939,15 @@ fn prepare_loaded_library(
     }))
 }
 
+/// Parse settings that decide which spectra of an MGF source are kept and how they are identified.
+#[cfg(not(target_arch = "wasm32"))]
+struct SpectraSelection<'a> {
+    identifier: &'a str,
+    min_peaks: usize,
+    max_peaks: usize,
+    missing_precursor_policy: MissingPrecursorMz,
+}
+
 /// Loads request spectra with stage-aware progress reporting in native builds.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_request_spectra_with_progress<F>(
@@ -926,15 +955,18 @@ fn load_request_spectra_with_progress<F>(
     source_label: &str,
     mgf_text: Option<&str>,
     mgf_path: Option<&str>,
-    identifier: &str,
-    min_peaks: usize,
-    max_peaks: usize,
-    missing_precursor_policy: MissingPrecursorMz,
+    selection: SpectraSelection<'_>,
     on_progress: &F,
 ) -> Result<LoadedSpectra, String>
 where
     F: Fn(JobProgressStage, u64, u64) + Sync,
 {
+    let SpectraSelection {
+        identifier,
+        min_peaks,
+        max_peaks,
+        missing_precursor_policy,
+    } = selection;
     if let Some(path) = mgf_path {
         return load_mgf_path_cached_with_progress(
             Path::new(path),
@@ -1004,7 +1036,7 @@ where
     )?;
     on_progress(0, total);
     loop {
-        let processed = handle.processed_bytes().min(handle.total_bytes()).max(0);
+        let processed = handle.processed_bytes().min(handle.total_bytes());
         on_progress(processed, total);
         if let Some(message) = handle.try_recv() {
             match message {
@@ -1100,11 +1132,13 @@ pub fn start_native_search(
                     &params,
                     &index,
                     &scratch,
-                    total,
-                    done_for_thread,
+                    ScoringProgress {
+                        total,
+                        done: done_for_thread,
+                        on_progress: &|_, _, _| {},
+                        is_cancelled: &|| false,
+                    },
                     cancel_for_thread,
-                    &|_, _, _| {},
-                    &|| false,
                 )
             } else {
                 let scorer = match MetricScorer::new(params.compute) {
@@ -1119,11 +1153,13 @@ pub fn start_native_search(
                     &library,
                     &params,
                     &scorer,
-                    total,
-                    done_for_thread,
+                    ScoringProgress {
+                        total,
+                        done: done_for_thread,
+                        on_progress: &|_, _, _| {},
+                        is_cancelled: &|| false,
+                    },
                     cancel_for_thread,
-                    &|_, _, _| {},
-                    &|| false,
                 )
             };
 
@@ -1308,13 +1344,13 @@ fn search_candidates(
     scorer: &MetricScorer,
 ) -> Result<Vec<SearchCandidate>, String> {
     let mut candidates = Vec::new();
-    for query_idx in 0..queries.len() {
-        for library_idx in 0..library.len() {
-            if !search_precursor_mz_passes(&queries[query_idx], &library[library_idx], params) {
+    for (query_idx, query) in queries.iter().enumerate() {
+        for (library_idx, entry) in library.iter().enumerate() {
+            if !search_precursor_mz_passes(query, entry, params) {
                 continue;
             }
-            let left = queries[query_idx].spectrum.as_ref();
-            let right = library[library_idx].spectrum.as_ref();
+            let left = query.spectrum.as_ref();
+            let right = entry.spectrum.as_ref();
             let (score, matches) = scorer.similarity(left, right, query_idx, library_idx)?;
             if search_match_passes(score, matches, params) {
                 candidates.push(SearchCandidate {
@@ -1340,6 +1376,17 @@ fn search_candidates(
     Ok(candidates)
 }
 
+/// Pair counter and callbacks through which a scoring pass reports progress and learns that it was cancelled.
+#[cfg(not(target_arch = "wasm32"))]
+struct ScoringProgress<'a, P, C> {
+    /// Number of pairs the pass scores.
+    total: usize,
+    /// Pairs scored so far, shared with the caller.
+    done: Arc<AtomicUsize>,
+    on_progress: &'a P,
+    is_cancelled: &'a C,
+}
+
 /// Scores only precursor-compatible query/library pairs in parallel.
 #[cfg(not(target_arch = "wasm32"))]
 fn score_query_library_pairs(
@@ -1347,12 +1394,19 @@ fn score_query_library_pairs(
     library: &[SpectrumRecord],
     params: &LibrarySearchParams,
     scorer: &MetricScorer,
-    total: usize,
-    done_worker: Arc<AtomicUsize>,
+    progress: ScoringProgress<
+        '_,
+        impl Fn(JobProgressStage, u64, u64) + Sync,
+        impl Fn() -> bool + Sync,
+    >,
     cancel_worker: Arc<AtomicBool>,
-    on_progress: &(impl Fn(JobProgressStage, u64, u64) + Sync),
-    is_cancelled: &(impl Fn() -> bool + Sync),
 ) -> Result<Option<Vec<CandidateHit>>, String> {
+    let ScoringProgress {
+        total,
+        done: done_worker,
+        on_progress,
+        is_cancelled,
+    } = progress;
     if library.is_empty() {
         return Ok(Some(Vec::new()));
     }
@@ -1481,12 +1535,19 @@ fn score_query_library_pairs_indexed(
     params: &LibrarySearchParams,
     index: &MetricIndex,
     scratch: &IndexedSearchScratch,
-    total: usize,
-    done_worker: Arc<AtomicUsize>,
+    progress: ScoringProgress<
+        '_,
+        impl Fn(JobProgressStage, u64, u64) + Sync,
+        impl Fn() -> bool + Sync,
+    >,
     cancel_worker: Arc<AtomicBool>,
-    on_progress: &(impl Fn(JobProgressStage, u64, u64) + Sync),
-    is_cancelled: &(impl Fn() -> bool + Sync),
 ) -> Result<Option<Vec<CandidateHit>>, String> {
+    let ScoringProgress {
+        total,
+        done: done_worker,
+        on_progress,
+        is_cancelled,
+    } = progress;
     let error = Arc::new(Mutex::new(None::<String>));
     let error_worker = Arc::clone(&error);
     let done_for_iter = Arc::clone(&done_worker);
@@ -1504,12 +1565,13 @@ fn score_query_library_pairs_indexed(
                     return Vec::new();
                 }
 
-                let results = match {
+                let searched = {
                     let mut state = state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     index.search_with_state(query, &mut state, query_idx)
-                } {
+                };
+                let results = match searched {
                     Ok(results) => results,
                     Err(err) => {
                         if let Ok(mut slot) = error_worker.lock()
@@ -1614,11 +1676,18 @@ fn score_network_neighbors_parallel(
     threshold: f64,
     min_matched_peaks: usize,
     top_k: usize,
-    total: usize,
-    done_worker: Arc<AtomicUsize>,
-    on_progress: &(impl Fn(JobProgressStage, u64, u64) + Sync),
-    is_cancelled: &(impl Fn() -> bool + Sync),
+    progress: ScoringProgress<
+        '_,
+        impl Fn(JobProgressStage, u64, u64) + Sync,
+        impl Fn() -> bool + Sync,
+    >,
 ) -> Result<Vec<Vec<SelectedNeighbor>>, String> {
+    let ScoringProgress {
+        total,
+        done: done_worker,
+        on_progress,
+        is_cancelled,
+    } = progress;
     let threshold = threshold.clamp(0.0, 1.0);
     let top_k = top_k.max(1);
     let report_every = progress_report_every(total);
@@ -1650,7 +1719,7 @@ fn score_network_neighbors_parallel(
                 return;
             }
             let completed = done_worker.fetch_add(1, Ordering::Relaxed) + 1;
-            if completed % report_every == 0 || completed == total {
+            if completed.is_multiple_of(report_every) || completed == total {
                 on_progress(JobProgressStage::Scoring, completed as u64, total as u64);
             }
             let right = spectra[right_index].spectrum.as_ref();
@@ -1714,11 +1783,18 @@ fn score_network_neighbors_indexed_parallel(
     threshold: f64,
     min_matched_peaks: usize,
     top_k: usize,
-    total: usize,
-    done_worker: Arc<AtomicUsize>,
-    on_progress: &(impl Fn(JobProgressStage, u64, u64) + Sync),
-    is_cancelled: &(impl Fn() -> bool + Sync),
+    progress: ScoringProgress<
+        '_,
+        impl Fn(JobProgressStage, u64, u64) + Sync,
+        impl Fn() -> bool + Sync,
+    >,
 ) -> Result<Vec<Vec<SelectedNeighbor>>, String> {
+    let ScoringProgress {
+        total,
+        done: done_worker,
+        on_progress,
+        is_cancelled,
+    } = progress;
     let threshold = threshold.clamp(0.0, 1.0);
     let top_k = top_k.max(1);
     let report_every = progress_report_every(total);
@@ -2758,10 +2834,12 @@ mod tests {
             0.1,
             2,
             2,
-            total,
-            Arc::new(AtomicUsize::new(0)),
-            &|_, _, _| {},
-            &|| false,
+            super::ScoringProgress {
+                total,
+                done: Arc::new(AtomicUsize::new(0)),
+                on_progress: &|_, _, _| {},
+                is_cancelled: &|| false,
+            },
         )
         .expect("scalar network scoring");
         let indexed = super::score_network_neighbors_indexed_parallel(
@@ -2770,10 +2848,12 @@ mod tests {
             0.1,
             2,
             2,
-            total,
-            Arc::new(AtomicUsize::new(0)),
-            &|_, _, _| {},
-            &|| false,
+            super::ScoringProgress {
+                total,
+                done: Arc::new(AtomicUsize::new(0)),
+                on_progress: &|_, _, _| {},
+                is_cancelled: &|| false,
+            },
         )
         .expect("indexed network scoring");
 

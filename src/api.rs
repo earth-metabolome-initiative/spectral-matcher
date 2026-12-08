@@ -315,21 +315,16 @@ pub struct ConsensusQueryResult {
 }
 
 /// High-level class describing how a consensus annotation was supported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConsensusClass {
     /// Only one input artifact supported the final annotation.
+    #[default]
     Singleton,
     /// Both inputs agreed on the same exact full InChIKey.
     CrossLibraryExact,
     /// Both inputs agreed only at the short-InChIKey/scaffold level.
     CrossLibraryShortInchikey,
-}
-
-impl Default for ConsensusClass {
-    fn default() -> Self {
-        Self::Singleton
-    }
 }
 
 /// Best supporting hit retained from one input artifact for a consensus annotation.
@@ -556,8 +551,8 @@ pub struct JobStatusResponse {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 pub enum MatcherJobResult {
-    Network(NetworkArtifact),
-    LibrarySearch(SearchArtifact),
+    Network(Box<NetworkArtifact>),
+    LibrarySearch(Box<SearchArtifact>),
 }
 
 const fn default_min_peaks() -> usize {

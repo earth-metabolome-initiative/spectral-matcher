@@ -105,15 +105,14 @@ pub(crate) fn load_feature_taxonomy(
         if filename.is_empty() {
             continue;
         }
-        if let Some(column) = sample_type_column {
-            if !row
+        if let Some(column) = sample_type_column
+            && !row
                 .get(column)
                 .unwrap_or("")
                 .trim()
                 .eq_ignore_ascii_case("sample")
-            {
-                continue;
-            }
+        {
+            continue;
         }
         let Some(lineage) = metadata_lineage(&row, &rank_columns, taxon_column, lotus) else {
             continue;
