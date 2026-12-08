@@ -29,6 +29,7 @@ cargo run -- network --config path/to/network.toml
 cargo run -- search --config path/to/search.toml
 cargo run -- consensus --config path/to/consensus.toml
 cargo run -- import-sirius --config path/to/sirius.toml
+cargo run -- rank-sirius --config path/to/rank.toml
 cargo run -- metrics
 cargo run -- db list
 cargo run -- db download <database-id>
@@ -304,6 +305,36 @@ Run `spectral-matcher import-sirius --config sirius.toml` from the directory con
 The summary is read as tab-separated text in which a quotation mark is ordinary data, as SIRIUS writes it. A `--quote-strings` export is also accepted. A text value containing a tab cannot be told apart from its neighbours and stops the import with the record number and field counts.
 
 A submitted ID with no returned structures maps to `[]`, including when the summary contains only its header. This does not establish whether the SIRIUS job succeeded. Unsubmitted IDs are absent. A missing summary, duplicate submitted ID, submitted ID containing a line break, or candidate with a blank or unsubmitted ID causes an input error. Check the submission record against the original batch before retrying.
+
+## Rank imported SIRIUS candidates with LOTUS occurrences
+
+`rank-sirius` orders the candidates of each imported feature with the LOTUS occurrence bonus that `search` applies to library hits. The order is an experimental prioritisation and makes no claim about identification accuracy.
+
+```toml
+candidates_json = "out/standards/candidates.json"
+lotus_csv = "data/lotus/230106_frozen_metadata.csv"
+source_taxa_tsv = "source_taxa.tsv"
+output_json = "out/standards/lotus_ranked.json"
+```
+
+The file describes one job and all four keys are required. `source_taxa.tsv` is tab-separated with the header `mappingFeatureId` then `source_taxon` and at most one row per feature. Feature IDs are matched as exact text against the `features` keys of `candidates.json`. Each taxon is resolved through the LOTUS CSV without a network lookup, as an organism name, a Wikidata QID or a taxon name at any LOTUS rank. Leave a feature out of the table when no source organism applies to it, as for blank and QC spectra.
+
+Run `spectral-matcher rank-sirius --config rank.toml`. The output repeats `features` unchanged and adds `lotus_order`, which maps each feature ID to its candidates in the experimental order. Every entry has these fields.
+
+| Field | Content |
+| --- | --- |
+| `row` | zero-based index into the feature's `features` array |
+| `structurePerIdRank` | native rank of that row |
+| `rank_term` | spectral term in `[0, 1)` derived from the native order |
+| `taxonomic_bonus` | integer score of the deepest rank shared with the source taxon, from 1 for domain to 10 for varietas, or 0 |
+| `combined_score` | `rank_term` plus `taxonomic_bonus` |
+| `matched_shared_rank`, `matched_organism_name`, `matched_organism_wikidata`, `matched_lotus_inchikey`, `matched_lotus_structure_wikidata`, `matched_lotus_reference_wikidata`, `matched_lotus_reference_doi` | the selected LOTUS biosource row, with the meaning these fields have in search JSON, or `null` |
+
+Candidates are read in native order, by ascending `structurePerIdRank` with source order kept among equal ranks. Adjacent candidates whose `CSI:FingerIDScore` is the same decimal value form one score group, so `-80` and `-8e1` share a group. With `G` groups and zero-based group index `g`, `rank_term` is `(G - 1 - g) / G`. The bonus comes from the LOTUS occurrences of the candidate's `InChIkey2D` and is 0 for a feature without a source taxon and for a candidate without an occurrence. Candidates are sorted by descending bonus, then by score group, then by native order. A one-point bonus therefore outranks any spectral difference, and a feature without any bonus keeps its native order.
+
+An occurrence in an organism that shares no rank with the source taxon is still reported, with `matched_shared_rank` set to `null` and a bonus of 0. Count species-level support on `matched_shared_rank`, never on the presence of an organism name.
+
+The command stops before writing when a file is missing or malformed, when the table names a feature ID absent from `candidates.json`, repeats a feature ID, leaves a taxon blank, gives a taxon that LOTUS does not contain or holds a value with a line break, and when a score reappears after a different score in native order. A ranked file is rejected as `candidates_json`.
 
 ## Load Results In spectral-network-gui
 

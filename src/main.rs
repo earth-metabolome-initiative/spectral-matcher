@@ -1,6 +1,8 @@
 //! Native CLI entrypoint for matcher search, network, metric, and database utilities.
 
 #[cfg(not(target_arch = "wasm32"))]
+mod rank_sirius;
+#[cfg(not(target_arch = "wasm32"))]
 mod sirius;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -365,7 +367,7 @@ where
     let _exe = args.next();
     let Some(command) = args.next() else {
         return Err(
-            "usage: spectral-matcher <serve|search|network|consensus|import-sirius|metrics|db> ..."
+            "usage: spectral-matcher <serve|search|network|consensus|import-sirius|rank-sirius|metrics|db> ..."
                 .to_string(),
         );
     };
@@ -389,6 +391,10 @@ where
         "import-sirius" => {
             let path = parse_config_arg(args)?;
             sirius::run(Path::new(&path)).map_err(|error| format!("{error:#}"))
+        }
+        "rank-sirius" => {
+            let path = parse_config_arg(args)?;
+            rank_sirius::run(Path::new(&path)).map_err(|error| format!("{error:#}"))
         }
         "metrics" => {
             if args.next().is_some() {

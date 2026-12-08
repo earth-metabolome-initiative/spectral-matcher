@@ -225,6 +225,264 @@ fn sirius_import_rejects_submitted_ids_merged_by_a_quotation_mark() {
     assert!(!directory.join("out/sample/candidates.json").exists());
 }
 
+const RANK_LOTUS: &str = concat!(
+    "structure_inchikey,structure_wikidata,organism_wikidata,organism_name,reference_wikidata,reference_doi,organism_taxonomy_01domain,organism_taxonomy_02kingdom,organism_taxonomy_03phylum,organism_taxonomy_04class,organism_taxonomy_05order,organism_taxonomy_06family,organism_taxonomy_07tribe,organism_taxonomy_08genus,organism_taxonomy_09species,organism_taxonomy_10varietas\n",
+    "BBBBBBBBBBBBBB-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q20,http://www.wikidata.org/entity/Q2,Panax ginseng,http://www.wikidata.org/entity/Q30,10.1000/order,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Apiales,Araliaceae,NA,Panax,Panax ginseng,NA\n",
+    "BBBBBBBBBBBBBB-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q20,http://www.wikidata.org/entity/Q1,Withania somnifera,http://www.wikidata.org/entity/Q31,10.1000/species,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Solanales,Solanaceae,NA,Withania,Withania somnifera,NA\n",
+    "CCCCCCCCCCCCCC-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q21,http://www.wikidata.org/entity/Q3,Withania coagulans,NA,NA,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Solanales,Solanaceae,NA,Withania,Withania coagulans,NA\n",
+    "DDDDDDDDDDDDDD-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q22,http://www.wikidata.org/entity/Q4,Streptomyces griseus,NA,NA,Bacteria,NA,Actinomycetota,Actinomycetes,Kitasatosporales,Streptomycetaceae,NA,Streptomyces,Streptomyces griseus,NA\n",
+);
+
+/// Native artifact whose rows are deliberately stored out of rank order.
+fn rank_candidates() -> serde_json::Value {
+    serde_json::json!({"features": {
+        "007": [
+            {"structurePerIdRank": 1, "CSI:FingerIDScore": "-10", "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "11"},
+            {"structurePerIdRank": 3, "CSI:FingerIDScore": "-8e1", "InChIkey2D": "CCCCCCCCCCCCCC", "formulaId": "12"},
+            {"structurePerIdRank": 2, "CSI:FingerIDScore": "-80", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "12"}
+        ],
+        "7": []
+    }})
+}
+
+fn rank_sirius(
+    directory: &std::path::Path,
+    candidates: &serde_json::Value,
+    source_taxa: &str,
+) -> std::process::Output {
+    fs::write(directory.join("candidates.json"), candidates.to_string()).unwrap();
+    fs::write(directory.join("lotus.csv"), RANK_LOTUS).unwrap();
+    fs::write(directory.join("source_taxa.tsv"), source_taxa).unwrap();
+    fs::write(
+        directory.join("rank.toml"),
+        "candidates_json = 'candidates.json'\nlotus_csv = 'lotus.csv'\nsource_taxa_tsv = 'source_taxa.tsv'\noutput_json = 'out/ranked.json'\n",
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["rank-sirius", "--config", "rank.toml"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn rank_sirius_promotes_lotus_occurrences_and_keeps_native_rows() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let candidates = rank_candidates();
+    let result = rank_sirius(
+        directory,
+        &candidates,
+        "mappingFeatureId\tsource_taxon\n007\tWithania somnifera\n",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let ranked = sirius_fixture_artifact(&directory.join("out/ranked.json"));
+    assert_eq!(ranked["features"], candidates["features"]);
+    assert_eq!(
+        ranked["lotus_order"],
+        serde_json::json!({
+            "007": [
+                {
+                    "row": 2, "structurePerIdRank": 2, "rank_term": 0.0, "taxonomic_bonus": 9, "combined_score": 9.0,
+                    "matched_shared_rank": "species",
+                    "matched_organism_name": "Withania somnifera",
+                    "matched_organism_wikidata": "http://www.wikidata.org/entity/Q1",
+                    "matched_lotus_inchikey": "BBBBBBBBBBBBBB-UHFFFAOYSA-N",
+                    "matched_lotus_structure_wikidata": "http://www.wikidata.org/entity/Q20",
+                    "matched_lotus_reference_wikidata": "http://www.wikidata.org/entity/Q31",
+                    "matched_lotus_reference_doi": "10.1000/species"
+                },
+                {
+                    "row": 1, "structurePerIdRank": 3, "rank_term": 0.0, "taxonomic_bonus": 8, "combined_score": 8.0,
+                    "matched_shared_rank": "genus",
+                    "matched_organism_name": "Withania coagulans",
+                    "matched_organism_wikidata": "http://www.wikidata.org/entity/Q3",
+                    "matched_lotus_inchikey": "CCCCCCCCCCCCCC-UHFFFAOYSA-N",
+                    "matched_lotus_structure_wikidata": "http://www.wikidata.org/entity/Q21",
+                    "matched_lotus_reference_wikidata": null,
+                    "matched_lotus_reference_doi": null
+                },
+                {
+                    "row": 0, "structurePerIdRank": 1, "rank_term": 0.5, "taxonomic_bonus": 0, "combined_score": 0.5,
+                    "matched_shared_rank": null,
+                    "matched_organism_name": null,
+                    "matched_organism_wikidata": null,
+                    "matched_lotus_inchikey": null,
+                    "matched_lotus_structure_wikidata": null,
+                    "matched_lotus_reference_wikidata": null,
+                    "matched_lotus_reference_doi": null
+                }
+            ],
+            "7": []
+        })
+    );
+}
+
+#[test]
+fn rank_sirius_without_source_assertion_keeps_native_order() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let candidates = rank_candidates();
+    let result = rank_sirius(directory, &candidates, "mappingFeatureId\tsource_taxon\n");
+    assert!(result.status.success(), "{result:?}");
+    let ranked = sirius_fixture_artifact(&directory.join("out/ranked.json"));
+    assert_eq!(ranked["features"], candidates["features"]);
+    let order: Vec<_> = ranked["lotus_order"]["007"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            assert!(entry["matched_organism_name"].is_null(), "{entry}");
+            (
+                entry["row"].as_u64().unwrap(),
+                entry["structurePerIdRank"].as_u64().unwrap(),
+                entry["rank_term"].as_f64().unwrap(),
+                entry["taxonomic_bonus"].as_u64().unwrap(),
+                entry["combined_score"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (0, 1, 0.5, 0, 0.5),
+            (2, 2, 0.0, 0, 0.0),
+            (1, 3, 0.0, 0, 0.0)
+        ]
+    );
+    assert_eq!(ranked["lotus_order"]["7"], serde_json::json!([]));
+}
+
+#[test]
+fn rank_sirius_reports_an_unrelated_occurrence_without_a_bonus() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let candidates = serde_json::json!({"features": {"8": [
+        {"structurePerIdRank": 1, "CSI:FingerIDScore": "-10", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "11"}
+    ]}});
+    let result = rank_sirius(
+        directory,
+        &candidates,
+        "mappingFeatureId\tsource_taxon\n8\tStreptomyces griseus\n",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let ranked = sirius_fixture_artifact(&directory.join("out/ranked.json"));
+    let entry = &ranked["lotus_order"]["8"][0];
+    assert_eq!(entry["taxonomic_bonus"], 0);
+    assert_eq!(entry["combined_score"], 0.0);
+    assert!(entry["matched_shared_rank"].is_null(), "{entry}");
+    assert!(entry["matched_organism_name"].is_string(), "{entry}");
+}
+
+#[test]
+fn rank_sirius_rejects_invalid_inputs_without_output() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let output = directory.join("out/ranked.json");
+    let candidates = rank_candidates();
+    for (source_taxa, expected) in [
+        (
+            "07\tWithania somnifera\n",
+            "row 2: unknown mappingFeatureId \"07\"",
+        ),
+        (
+            "007\tWithania somnifera\n007\tWithania\n",
+            "row 3: duplicate mappingFeatureId \"007\"",
+        ),
+        (
+            "007\tWithania somnifer\n",
+            "row 2: source_taxon \"Withania somnifer\" not found in LOTUS",
+        ),
+        ("007\t\n", "row 2: blank source_taxon"),
+        (
+            "007\t\"Withania somnifera\n7\tWithania\n",
+            "row 2: a value contains a line break, which an unescaped quotation mark causes",
+        ),
+    ] {
+        let result = rank_sirius(
+            directory,
+            &candidates,
+            &format!("mappingFeatureId\tsource_taxon\n{source_taxa}"),
+        );
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+        assert!(!output.exists());
+    }
+    let result = rank_sirius(directory, &candidates, "mappingFeatureId\ttaxon\n");
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("expected mappingFeatureId and source_taxon columns"),
+        "{result:?}"
+    );
+    assert!(!output.exists());
+
+    let assertion = "mappingFeatureId\tsource_taxon\n007\tWithania somnifera\n";
+    for (scores, expected) in [
+        (
+            ["-10", "-80", "-1e1"],
+            "feature \"007\": CSI:FingerIDScore \"-1e1\" at structurePerIdRank 3 repeats an earlier score group",
+        ),
+        (
+            ["-10", "abc", "-80"],
+            "feature \"007\": invalid CSI:FingerIDScore \"abc\"",
+        ),
+    ] {
+        let rows: Vec<_> = scores
+            .iter()
+            .zip(1..)
+            .map(|(score, rank)| {
+                serde_json::json!({"structurePerIdRank": rank, "CSI:FingerIDScore": score, "InChIkey2D": "AAAAAAAAAAAAAA", "formulaId": "11"})
+            })
+            .collect();
+        let result = rank_sirius(
+            directory,
+            &serde_json::json!({"features": {"007": rows}}),
+            assertion,
+        );
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+        assert!(!output.exists());
+    }
+
+    let mut reranked = candidates.clone();
+    reranked["lotus_order"] = serde_json::json!({});
+    for malformed in [
+        serde_json::json!({"features": {"007": [{"structurePerIdRank": 1}]}}),
+        reranked,
+    ] {
+        let result = rank_sirius(directory, &malformed, assertion);
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("candidates.json"),
+            "{result:?}"
+        );
+        assert!(!output.exists());
+    }
+
+    assert!(
+        rank_sirius(directory, &candidates, assertion)
+            .status
+            .success()
+    );
+    fs::remove_file(&output).unwrap();
+    fs::remove_file(directory.join("lotus.csv")).unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["rank-sirius", "--config", "rank.toml"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("lotus.csv"));
+    assert!(!output.exists());
+}
+
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
 fn sample_mgf(name: &str) -> String {
     format!(

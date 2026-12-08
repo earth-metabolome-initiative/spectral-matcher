@@ -20,24 +20,26 @@ struct Job {
     output_json: Option<PathBuf>,
 }
 
-#[derive(Serialize)]
-struct Artifact {
-    features: BTreeMap<String, Vec<Candidate>>,
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Artifact {
+    pub(super) features: BTreeMap<String, Vec<Candidate>>,
 }
 
-#[derive(Serialize)]
-struct Candidate {
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Candidate {
     #[serde(rename = "structurePerIdRank")]
-    rank: u64,
+    pub(super) rank: u64,
     #[serde(rename = "CSI:FingerIDScore")]
-    score: String,
+    pub(super) score: String,
     #[serde(rename = "InChIkey2D")]
-    connectivity: String,
+    pub(super) connectivity: String,
     #[serde(rename = "formulaId")]
     formula_id: String,
 }
 
-fn open_table(path: &Path) -> csv::Result<csv::Reader<std::fs::File>> {
+pub(super) fn open_table(path: &Path) -> csv::Result<csv::Reader<std::fs::File>> {
     csv::ReaderBuilder::new().delimiter(b'\t').from_path(path)
 }
 
