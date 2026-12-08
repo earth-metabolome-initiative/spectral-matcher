@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::api::FeatureTaxonomySources;
-use crate::taxonomy::{LotusMetadataIndex, TaxonomyLineage};
+use crate::taxonomy::{LotusMetadataIndex, TaxonomyLineage, merged_rows_error};
 #[derive(Debug)]
 pub(crate) struct FeatureTaxonomyIndex {
     pub(crate) samples: Vec<TaxonomyLineage>,
@@ -98,6 +98,9 @@ pub(crate) fn load_feature_taxonomy(
     let mut by_filename = HashMap::new();
     for row in metadata.records() {
         let row = row.map_err(|err| format!("sample metadata row: {err}"))?;
+        if let Some(error) = merged_rows_error(&row, "sample metadata") {
+            return Err(error);
+        }
         let filename = row.get(filename_column).unwrap_or("").trim();
         if filename.is_empty() {
             continue;
@@ -150,6 +153,9 @@ pub(crate) fn load_feature_taxonomy(
     let mut features = HashMap::new();
     for row in quant.records() {
         let row = row.map_err(|err| format!("feature quantification row: {err}"))?;
+        if let Some(error) = merged_rows_error(&row, "feature quantification") {
+            return Err(error);
+        }
         let id = row.get(feature_column).unwrap_or("").trim();
         if id.is_empty() {
             return Err("feature quantification row has an empty row ID".to_string());
