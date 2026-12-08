@@ -391,8 +391,21 @@ pub fn short_inchikey(value: &str) -> Option<String> {
     Some(compact.chars().take(14).collect())
 }
 
+/// Describes a record holding a line break, which is how an unescaped quotation mark merges a row with those after it.
+pub(crate) fn merged_rows_error(record: &csv::StringRecord, table: &str) -> Option<String> {
+    record
+        .position()
+        .filter(|_| record.as_slice().contains(['\n', '\r']))
+        .map(|position| {
+            format!(
+                "{table} row at line {} contains a line break, which an unescaped quotation mark causes",
+                position.line()
+            )
+        })
+}
+
 fn parse_lotus_reader<R: Read>(reader: R) -> Result<LotusMetadataIndex, String> {
-    let mut csv = csv::ReaderBuilder::new().flexible(true).from_reader(reader);
+    let mut csv = csv::Reader::from_reader(reader);
     let headers = csv
         .headers()
         .map_err(|err| format!("failed to read LOTUS header: {err}"))?
@@ -416,6 +429,9 @@ fn parse_lotus_reader<R: Read>(reader: R) -> Result<LotusMetadataIndex, String> 
 
     for record in csv.records() {
         let record = record.map_err(|err| format!("failed to parse LOTUS row: {err}"))?;
+        if let Some(error) = merged_rows_error(&record, "LOTUS") {
+            return Err(error);
+        }
 
         let Some(short_key) = record.get(short_inchikey_idx).and_then(short_inchikey) else {
             continue;

@@ -209,6 +209,8 @@ Supply the LOTUS CSV separately and adjust paths for your checkout. Run `cargo r
 
 For each MGF `FEATURE_ID`, the search joins quantification `row ID`, takes **positive** `<filename>.mzML Peak area` values, and joins the filename (without the exact ` Peak area` suffix) to metadata `filename`. Rows with `sample_type` other than `sample` (QC and blanks) do not contribute. The metadata lineage uses `col_domain`, `col_kingdom`, `col_phylum`, `col_class`, `col_order`, `ATTRIBUTE_col_family`, `col_tribe`, `ATTRIBUTE_col_genus`, and `col_species`; when these are absent or empty, the configured `taxon_column` is resolved through LOTUS. Taxonomic score for a candidate is the **maximum deepest shared-rank score across that feature's contributing samples**, without abundance weighting; intensity decides only whether a sample contributes. This retains the matcher's rank score rather than copying the enhancer's count of matching ranks. A missing feature row, zero biological intensities, or unresolved taxonomy gets **no taxonomic bonus**, never a batch-wide fallback. A global `query` and feature sources are mutually exclusive; the legacy single-taxon search remains available for homogeneous queries.
 
+The LOTUS, metadata and quantification tables are read as standard CSV, in which a quotation mark inside a cell is written twice and the cell is enclosed in quotation marks. A row with a line break inside a cell stops the search with its line number, because an unescaped quotation mark at the start of a cell merges the row with those after it. A LOTUS row whose number of cells differs from the header also stops the search.
+
 After loading the network JSON in `spectral-network-gui`, use **Spectral Search → Load matcher search JSON** to inspect the feature-specific hits. The saved artifacts do not require `cargo run -- serve`.
 
 Native searches use Rayon for spectral scoring and MGF record conversion. Hungarian library searches use a sorted precursor-m/z lookup, while Flash-backed linear cosine and entropy searches prune by `precursor_mz_tolerance` **inside** their indexes before fragment scoring. Indexed searches retain one scratch state per Rayon worker (plus a fallback slot) across task splits and successive files using the same prepared library; scoring progress still counts the logical pair total.
@@ -301,7 +303,7 @@ Run `spectral-matcher import-sirius --config sirius.toml` from the directory con
 
 The summary is read as tab-separated text in which a quotation mark is ordinary data, as SIRIUS writes it. A `--quote-strings` export is also accepted. A text value containing a tab cannot be told apart from its neighbours and stops the import with the record number and field counts.
 
-A submitted ID with no returned structures maps to `[]`, including when the summary contains only its header. This does not establish whether the SIRIUS job succeeded. Unsubmitted IDs are absent. A missing summary, duplicate submitted ID, or candidate with a blank or unsubmitted ID causes an input error. Check the submission record against the original batch before retrying.
+A submitted ID with no returned structures maps to `[]`, including when the summary contains only its header. This does not establish whether the SIRIUS job succeeded. Unsubmitted IDs are absent. A missing summary, duplicate submitted ID, submitted ID containing a line break, or candidate with a blank or unsubmitted ID causes an input error. Check the submission record against the original batch before retrying.
 
 ## Load Results In spectral-network-gui
 

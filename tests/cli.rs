@@ -211,6 +211,20 @@ fn sirius_import_rejects_a_text_value_containing_a_tab() {
     assert!(!directory.join("out/sample/candidates.json").exists());
 }
 
+#[test]
+fn sirius_import_rejects_submitted_ids_merged_by_a_quotation_mark() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let result = sirius_import(directory, "mappingFeatureId\n\"1\n2\n3\n", STRUCTURE_HEADER);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("row 2: mappingFeatureId contains a line break"),
+        "{result:?}"
+    );
+    assert!(!directory.join("out/sample/candidates.json").exists());
+}
+
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
 fn sample_mgf(name: &str) -> String {
     format!(
@@ -662,6 +676,153 @@ taxon_column = "field_taxon_name_unified"
     assert_eq!(hits[3]["library_index"], 1);
     assert_eq!(hits[3]["taxonomic_score"], 0.0);
     let _ = fs::remove_dir_all(dir);
+}
+
+const LOTUS_HEADER: &str = "structure_inchikey,structure_nameTraditional,organism_wikidata,organism_name,organism_taxonomy_01domain,organism_taxonomy_02kingdom,organism_taxonomy_03phylum,organism_taxonomy_04class,organism_taxonomy_05order,organism_taxonomy_06family,organism_taxonomy_07tribe,organism_taxonomy_08genus,organism_taxonomy_09species,organism_taxonomy_10varietas\n";
+const WITHANIA: &str = "Q1,Withania somnifera,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Solanales,Solanaceae,NA,Withania,Withania somnifera,NA\n";
+const PANAX: &str = "Q2,Panax ginseng,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Apiales,Araliaceae,NA,Panax,Panax ginseng,NA\n";
+const METADATA_HEADER: &str =
+    "filename,sample_type,note,field_taxon_name_unified,ATTRIBUTE_col_genus,col_species\n";
+const QUANT_HEADER: &str = "row ID,row identity,w.mzML Peak area,p.mzML Peak area\n";
+
+/// Searches features 1 and 2 against a Withania and a Panax spectrum, reranked with the given tables.
+fn taxonomic_search(
+    directory: &std::path::Path,
+    lotus: &str,
+    metadata: &str,
+    quant: &str,
+) -> std::process::Output {
+    fs::write(
+        directory.join("query.mgf"),
+        "BEGIN IONS\nFEATURE_ID=1\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n\
+         BEGIN IONS\nFEATURE_ID=2\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("library.mgf"),
+        "BEGIN IONS\nNAME=withania\nINCHIKEY=AAAAAAAAAAAAAA-111\nPEPMASS=100\n10 100\n21 80\n35 30\nEND IONS\n\
+         BEGIN IONS\nNAME=panax\nINCHIKEY=BBBBBBBBBBBBBB-222\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(directory.join("lotus.csv"), lotus).unwrap();
+    fs::write(directory.join("metadata.csv"), metadata).unwrap();
+    fs::write(directory.join("quant.csv"), quant).unwrap();
+    fs::write(
+        directory.join("config.toml"),
+        r#"[[jobs]]
+query_mgf = "query.mgf"
+library_mgf = "library.mgf"
+output_json = "search.json"
+
+[jobs.parse]
+identifier = "FEATURE_ID"
+library_identifier = "INCHIKEY"
+min_peaks = 1
+
+[jobs.search]
+metric = "LinearCosine"
+precursor_mz_tolerance = 0.1
+fragment_mz_tolerance = 0.2
+mz_power = 0.0
+intensity_power = 1.0
+top_n_peaks = 3
+min_matched_peaks = 1
+min_similarity_threshold = 0.0
+top_n = 1
+
+[jobs.taxonomy]
+lotus_csv = "lotus.csv"
+feature_quant_csv = "quant.csv"
+sample_metadata_csv = "metadata.csv"
+taxon_column = "field_taxon_name_unified"
+"#,
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["search", "--config", "config.toml"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn search_cli_reads_escaped_quotation_marks_and_commas_in_a_lotus_name() {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let directory = scratch.path();
+    let lotus = format!(
+        "{LOTUS_HEADER}AAAAAAAAAAAAAA-111,\"5,7-dihydroxy \"\"primed\"\" name\",{WITHANIA}BBBBBBBBBBBBBB-222,ginsenoside,{PANAX}"
+    );
+    let metadata = format!(
+        "{METADATA_HEADER}w.mzML,sample,leaf,Withania somnifera,Withania,Withania somnifera\np.mzML,sample,root,Unlisted Panax,Panax,\n"
+    );
+    let quant = format!("{QUANT_HEADER}1,a,42,1\n2,b,0,50\n");
+    let result = taxonomic_search(directory, &lotus, &metadata, &quant);
+    assert!(result.status.success(), "{result:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(directory.join("search.json")).unwrap()).unwrap();
+    let hits = parsed["result"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["library_index"], 0);
+    assert_eq!(hits[0]["taxonomic_score"], 9.0);
+    assert_eq!(hits[1]["library_index"], 1);
+    assert_eq!(hits[1]["taxonomic_score"], 8.0);
+}
+
+#[test]
+fn search_cli_rejects_taxonomy_tables_with_merged_or_truncated_rows() {
+    let lotus = format!(
+        "{LOTUS_HEADER}AAAAAAAAAAAAAA-111,withanolide,{WITHANIA}BBBBBBBBBBBBBB-222,ginsenoside,{PANAX}"
+    );
+    let metadata = format!(
+        "{METADATA_HEADER}w.mzML,sample,leaf,Withania somnifera,Withania,Withania somnifera\np.mzML,sample,root,Unlisted Panax,Panax,\n"
+    );
+    let quant = format!("{QUANT_HEADER}1,a,42,1\n2,b,0,50\n");
+    let lotus_quotes = format!(
+        "{LOTUS_HEADER}AAAAAAAAAAAAAA-111,\"Unterminated name,{WITHANIA}BBBBBBBBBBBBBB-222,\"Second name,{PANAX}"
+    );
+    let lotus_truncated = format!(
+        "{LOTUS_HEADER}AAAAAAAAAAAAAA-111,withanolide,{WITHANIA}BBBBBBBBBBBBBB-222,ginsenoside,Q2,Panax ginseng,Eukaryota\n"
+    );
+    let metadata_quotes = format!(
+        "{METADATA_HEADER}w.mzML,sample,\"big leaf,Withania somnifera,Withania,Withania somnifera\np.mzML,sample,\"small root,Unlisted Panax,Panax,\n"
+    );
+    let quant_quotes = format!("{QUANT_HEADER}1,\"a,42,1\n2,\"b,0,50\n");
+    for (lotus, metadata, quant, expected) in [
+        (
+            &lotus_quotes,
+            &metadata,
+            &quant,
+            "LOTUS row at line 2 contains a line break",
+        ),
+        (
+            &lotus_truncated,
+            &metadata,
+            &quant,
+            "failed to parse LOTUS row",
+        ),
+        (
+            &lotus,
+            &metadata_quotes,
+            &quant,
+            "sample metadata row at line 2 contains a line break",
+        ),
+        (
+            &lotus,
+            &metadata,
+            &quant_quotes,
+            "feature quantification row at line 2 contains a line break",
+        ),
+    ] {
+        let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let directory = scratch.path();
+        let result = taxonomic_search(directory, lotus, metadata, quant);
+        assert!(!result.status.success(), "{expected}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+        assert!(!directory.join("search.json").exists());
+    }
 }
 
 #[test]

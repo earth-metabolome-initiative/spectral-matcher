@@ -54,6 +54,10 @@ fn submissions(path: &Path) -> Result<Artifact> {
         row += 1;
         let identifier = &record[0];
         ensure!(
+            !identifier.contains(['\n', '\r']),
+            "row {row}: mappingFeatureId contains a line break, which an unescaped quotation mark causes"
+        );
+        ensure!(
             !identifier.trim().is_empty(),
             "row {row}: blank mappingFeatureId"
         );
