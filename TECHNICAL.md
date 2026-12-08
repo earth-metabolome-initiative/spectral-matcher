@@ -225,6 +225,8 @@ The TSV uses a compact query identity schema:
 - `query_key_mode`: what that identifier represents, for example `FEATURE_ID`
 - the remaining columns describe the ranked library hit
 
+In the search and consensus TSV, a tab or line break inside a value is written as a space, so every record stays on one line. A value containing a quotation mark is enclosed in quotation marks with each inner one doubled, which pandas, polars and R read back exactly with their default settings. A reader that only splits on tabs sees those added quotation marks. The JSON artifacts carry the values unchanged.
+
 Each parsed spectrum now carries a canonical `spectrum_id` in the JSON artifacts. This is the exact original value from the identifier field selected in `[jobs.parse]`, and it must be unique within each input MGF. Missing or duplicate selected identifiers now raise a parse error.
 
 Parameter guidance:

@@ -531,11 +531,26 @@ fn download_one(filename: &str, mime_type: &str, bytes: &[u8]) -> Result<(), Str
     Ok(())
 }
 
-fn escape_tsv(value: &str) -> String {
-    value
-        .replace('\t', " ")
-        .replace('\n', " ")
-        .replace('\r', " ")
+/// Appends one cell. Tabs and line breaks become spaces, and a cell holding a quotation mark is enclosed in quotation marks with each inner one doubled, as CSV readers expect.
+fn push_tsv_cell(out: &mut String, value: &str) {
+    if !value.contains(['\t', '\n', '\r', '"']) {
+        out.push_str(value);
+        return;
+    }
+    let quoted = value.contains('"');
+    if quoted {
+        out.push('"');
+    }
+    for character in value.chars() {
+        match character {
+            '\t' | '\n' | '\r' => out.push(' '),
+            '"' => out.push_str("\"\""),
+            other => out.push(other),
+        }
+    }
+    if quoted {
+        out.push('"');
+    }
 }
 
 fn push_tsv_row(out: &mut String, values: &[String]) {
@@ -545,7 +560,7 @@ fn push_tsv_row(out: &mut String, values: &[String]) {
             out.push('\t');
         }
         first = false;
-        out.push_str(&escape_tsv(value));
+        push_tsv_cell(out, value);
     }
     out.push('\n');
 }
@@ -585,7 +600,7 @@ mod tests {
     use crate::api::{SearchArtifactHit, SearchArtifactResult};
     use crate::model::{SpectrumMetadata, SpectrumRecord};
 
-    use super::{SearchQueryKey, export_search_json, export_search_tsv};
+    use super::{SearchQueryKey, export_search_json, export_search_tsv, push_tsv_row};
 
     fn spectrum_record(id: usize, raw_name: &str, headers: &[(&str, &str)]) -> SpectrumRecord {
         let spectrum = GenericSpectrum::with_capacity(100.0 + id as f64, 0).expect("spectrum");
@@ -743,6 +758,44 @@ mod tests {
         assert_eq!(columns[8], "Plantus exampleus");
         assert_eq!(columns[9], "Q123");
         assert_eq!(columns[10], "AAAA");
+    }
+
+    #[test]
+    fn tsv_rows_with_quotation_marks_are_read_back_exactly_by_a_csv_reader() {
+        let values = [
+            "\"leading mark",
+            "inner \" mark",
+            "trailing mark\"",
+            "plain",
+            "",
+        ]
+        .map(str::to_string);
+        let mut table = String::new();
+        push_tsv_row(&mut table, &values);
+        push_tsv_row(&mut table, &values);
+        assert_eq!(table.lines().count(), 2);
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(b'\t')
+            .has_headers(false)
+            .from_reader(table.as_bytes());
+        let rows: Vec<_> = reader.records().map(Result::unwrap).collect();
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            assert!(row.iter().eq(values.iter().map(String::as_str)), "{row:?}");
+        }
+        let mut reference = csv::WriterBuilder::new()
+            .delimiter(b'\t')
+            .from_writer(Vec::new());
+        reference.write_record(&values).unwrap();
+        reference.write_record(&values).unwrap();
+        assert_eq!(table.as_bytes(), reference.into_inner().unwrap());
+
+        let mut row = String::new();
+        push_tsv_row(
+            &mut row,
+            &["tab\tand\nbreak \"quoted\"".to_string(), "x".to_string()],
+        );
+        assert_eq!(row, "\"tab and break \"\"quoted\"\"\"\tx\n");
     }
 
     #[test]
