@@ -12,6 +12,10 @@ use crate::model::SpectrumMetadata;
 use crate::taxonomy::short_inchikey;
 
 /// Merges two search artifacts into one query-oriented consensus artifact.
+///
+/// # Errors
+///
+/// Returns an error when the two artifacts differ in their query source label or query spectra, when `top_k_per_library` is zero, or when `rrf_k` or an input weight is not positive.
 pub fn merge_search_artifacts(
     left_name: &str,
     left: SearchArtifact,

@@ -32,6 +32,7 @@ impl SearchQueryKey {
     ];
 
     /// Stable export label used in TSV/JSON payloads.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::SpectrumId => "spectrum_id",
@@ -62,6 +63,7 @@ impl SearchQueryKey {
     }
 
     /// Returns the identifier value for the selected query-key mode using exported metadata.
+    #[must_use]
     pub fn value_for_meta(self, meta: &SpectrumMetadata) -> String {
         match self {
             Self::SpectrumId => meta.spectrum_id.clone(),
@@ -405,6 +407,10 @@ struct JsonSearchRow {
 }
 
 /// Renders a search artifact as a row-oriented JSON export.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be serialized to JSON.
 pub fn export_search_json<TQ, TL>(
     result: &SearchArtifactResult,
     queries: &[SpectrumRecord<TQ>],
@@ -457,6 +463,10 @@ pub fn export_search_json<TQ, TL>(
 }
 
 /// Writes TSV contents to disk, creating parent directories when needed.
+///
+/// # Errors
+///
+/// Returns an error when the parent directory cannot be created or the file cannot be written.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_tsv_to_path(path: &std::path::Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()
@@ -470,6 +480,10 @@ pub fn save_tsv_to_path(path: &std::path::Path, contents: &str) -> Result<(), St
 }
 
 /// Writes JSON contents to disk, creating parent directories when needed.
+///
+/// # Errors
+///
+/// Returns an error when the parent directory cannot be created or the file cannot be written.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_json_to_path(path: &std::path::Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()
@@ -483,6 +497,10 @@ pub fn save_json_to_path(path: &std::path::Path, contents: &str) -> Result<(), S
 }
 
 /// Downloads a generated TSV file in the browser.
+///
+/// # Errors
+///
+/// Returns an error when the browser window or document is unavailable, or when the browser refuses to create the file contents, the download link or its address.
 #[cfg(target_arch = "wasm32")]
 pub fn download_tsv_file(filename: &str, contents: &str) -> Result<(), String> {
     download_one(

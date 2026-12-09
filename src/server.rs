@@ -103,6 +103,10 @@ impl JobProgressTracker {
 }
 
 /// Starts the HTTP server on the provided `host:port` binding.
+///
+/// # Errors
+///
+/// Returns an error when the address cannot be bound.
 pub fn serve(bind: &str) -> Result<(), String> {
     let listener =
         TcpListener::bind(bind).map_err(|err| format!("failed to bind {bind}: {err}"))?;

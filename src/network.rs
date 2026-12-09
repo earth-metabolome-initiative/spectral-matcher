@@ -52,6 +52,7 @@ pub enum ComponentSelection {
 
 impl SpectralNetwork {
     /// Returns the node ids visible under the requested component selection.
+    #[must_use]
     pub fn visible_node_ids(&self, selection: ComponentSelection) -> Vec<usize> {
         match selection {
             ComponentSelection::All => self.nodes.iter().map(|n| n.id).collect(),
@@ -75,11 +76,13 @@ impl SpectralNetwork {
     }
 
     /// Returns the visible node ids as a set for efficient edge filtering.
+    #[must_use]
     pub fn visible_node_set(&self, selection: ComponentSelection) -> HashSet<usize> {
         self.visible_node_ids(selection).into_iter().collect()
     }
 
     /// Returns the network edges that connect only visible nodes.
+    #[must_use]
     pub fn visible_edges(&self, selection: ComponentSelection) -> Vec<&NetworkEdge> {
         let visible = self.visible_node_set(selection);
         self.edges
@@ -107,6 +110,7 @@ pub struct SelectedNeighbor {
 }
 
 /// Builds a spectral network from a flat list of scored spectrum pairs.
+#[must_use]
 pub fn build_network(
     metas: &[SpectrumMetadata],
     scores: &[PairScore],
@@ -160,6 +164,7 @@ pub fn build_network(
 }
 
 /// Builds a spectral network from per-node selected-neighbor lists.
+#[must_use]
 pub fn build_network_from_selected_neighbors(
     metas: &[SpectrumMetadata],
     selected_neighbors: &[Vec<SelectedNeighbor>],

@@ -48,6 +48,7 @@ impl Default for ParseConfig {
 
 impl ParseConfig {
     /// Returns the header used to identify query spectra in search requests.
+    #[must_use]
     pub fn query_identifier(&self) -> &str {
         self.query_identifier
             .as_deref()
@@ -55,6 +56,7 @@ impl ParseConfig {
     }
 
     /// Returns the header used to identify library spectra in search requests.
+    #[must_use]
     pub fn library_identifier(&self) -> &str {
         self.library_identifier
             .as_deref()
