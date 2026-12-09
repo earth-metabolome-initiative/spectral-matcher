@@ -263,17 +263,14 @@ impl LotusMetadataIndex {
 
         for biosource in biosources {
             let shared_rank = biosource.lineage.deepest_shared_rank(query_lineage);
-            let score = shared_rank.map(TaxonomicRank::score).unwrap_or(0);
+            let score = shared_rank.map_or(0, TaxonomicRank::score);
             let replace = match &best {
                 None => true,
                 Some(current) => {
                     score > current.score
                         || (score == current.score
                             && biosource.lineage.specificity_score()
-                                > current
-                                    .shared_rank
-                                    .map(|rank| rank.score() as usize)
-                                    .unwrap_or(0))
+                                > current.shared_rank.map_or(0, |rank| rank.score() as usize))
                         || (score == current.score
                             && Some(biosource.organism_name.as_str())
                                 < current.matched_organism_name.as_deref())
@@ -523,7 +520,7 @@ fn header_index(headers: &csv::StringRecord, target: &str) -> Result<usize, Stri
 fn normalize_key(value: &str) -> String {
     value
         .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .map(|ch| ch.to_ascii_lowercase())
         .collect()
 }
@@ -712,9 +709,7 @@ fn format_otol_candidates(candidates: &[OtolTaxonMatch]) -> String {
         .take(5)
         .map(|candidate| {
             let ott_id = candidate
-                .ott_id
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "unknown".to_string());
+                .ott_id.map_or_else(|| "unknown".to_string(), |value| value.to_string());
             let rank = candidate.rank.as_deref().unwrap_or("unknown");
             format!(
                 "{} (matched '{}', ott_id {}, rank {}, score {:.3}, synonym {}, approximate {}, suppressed {})",
@@ -808,7 +803,7 @@ mod tests {
         let accepted =
             super::validate_otol_response("Withania somnifera", response).expect("accepted");
         assert_eq!(accepted.accepted_name, "Withania somnifera");
-        assert_eq!(accepted.ott_id, Some(512345));
+        assert_eq!(accepted.ott_id, Some(512_345));
         assert_eq!(accepted.rank.as_deref(), Some("species"));
     }
 

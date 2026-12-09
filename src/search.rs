@@ -162,7 +162,7 @@ struct IndexedSearchScratch {
 #[cfg(not(target_arch = "wasm32"))]
 impl IndexedSearchScratch {
     fn new(index: &MetricIndex) -> Self {
-        let workers = (0..rayon::current_num_threads() + 1)
+        let workers = (0..=rayon::current_num_threads())
             .map(|_| Mutex::new(index.new_search_state()))
             .collect();
         Self { workers }
@@ -296,13 +296,14 @@ fn load_search_taxonomy_config(
         {
             crate::taxonomy::load_lotus_bytes(text.as_bytes())?
         }
-    } else if let Some(_path) = request.lotus_csv_path.as_deref() {
+    } else if let Some(path) = request.lotus_csv_path.as_deref() {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            load_lotus_path_cached(std::path::Path::new(_path))?
+            load_lotus_path_cached(std::path::Path::new(path))?
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let _ = path;
             return Err("LOTUS CSV path loading is unavailable on wasm".to_string());
         }
     } else {
@@ -2458,7 +2459,7 @@ mod tests {
 
         request.search.compute.top_n_peaks = Some(1);
         let truncated = run_search_request(request.clone()).expect("changed peak cap");
-        assert!(truncated.result.hits.is_empty());
+        assert_eq!(truncated.result.hits, []);
         request.search.compute.top_n_peaks = None;
 
         for metric in SimilarityMetric::ALL {

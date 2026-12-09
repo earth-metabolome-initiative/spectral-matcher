@@ -223,7 +223,7 @@ fn lotus_order(
                 rank_term,
                 taxonomic_bonus: bonus,
                 combined_score: rank_term + f64::from(bonus),
-                occurrence: placed.matched.map(Occurrence::from).unwrap_or_default(),
+                occurrence: placed.matched.map_or_default(Occurrence::from),
             }
         })
         .collect())

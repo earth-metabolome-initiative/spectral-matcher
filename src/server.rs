@@ -83,8 +83,7 @@ impl JobProgressTracker {
         let stage = self
             .stage
             .lock()
-            .map(|slot| *slot)
-            .unwrap_or(JobProgressStage::Queued);
+            .map_or(JobProgressStage::Queued, |slot| *slot);
         JobProgress {
             stage,
             completed: self.completed.load(Ordering::Relaxed),
@@ -327,9 +326,8 @@ fn update_job(state: &Arc<ServerState>, job_id: u64, job: StoredJob) {
 
 /// Returns the current status payload for an asynchronous job.
 fn get_job_status_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8> {
-    let job_id = match raw_job_id.parse::<u64>() {
-        Ok(job_id) => job_id,
-        Err(_) => return error_response(400, "invalid job id"),
+    let Ok(job_id) = raw_job_id.parse::<u64>() else {
+        return error_response(400, "invalid job id");
     };
     let response = match state.jobs.lock() {
         Ok(jobs) => match jobs.get(&job_id) {
@@ -370,14 +368,13 @@ fn get_job_status_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8
 
 /// Marks a queued or running job as cancelled.
 fn cancel_job_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8> {
-    let job_id = match raw_job_id.parse::<u64>() {
-        Ok(job_id) => job_id,
-        Err(_) => return error_response(400, "invalid job id"),
+    let Ok(job_id) = raw_job_id.parse::<u64>() else {
+        return error_response(400, "invalid job id");
     };
 
     match state.jobs.lock() {
         Ok(jobs) => match jobs.get(&job_id) {
-            Some(StoredJob::Queued(progress)) | Some(StoredJob::Running(progress)) => {
+            Some(StoredJob::Queued(progress) | StoredJob::Running(progress)) => {
                 progress.cancel();
                 json_response(
                     200,
@@ -389,8 +386,9 @@ fn cancel_job_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8> {
                     },
                 )
             }
-            Some(StoredJob::Finished(_)) => error_response(409, "job is already finished"),
-            Some(StoredJob::Failed { .. }) => error_response(409, "job is already finished"),
+            Some(StoredJob::Finished(_) | StoredJob::Failed { .. }) => {
+                error_response(409, "job is already finished")
+            }
             None => error_response(404, "job not found"),
         },
         Err(_) => error_response(500, "job store unavailable"),
@@ -399,15 +397,14 @@ fn cancel_job_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8> {
 
 /// Returns the final result payload for a completed asynchronous job.
 fn get_job_result_response(state: &Arc<ServerState>, raw_job_id: &str) -> Vec<u8> {
-    let job_id = match raw_job_id.parse::<u64>() {
-        Ok(job_id) => job_id,
-        Err(_) => return error_response(400, "invalid job id"),
+    let Ok(job_id) = raw_job_id.parse::<u64>() else {
+        return error_response(400, "invalid job id");
     };
     match state.jobs.lock() {
         Ok(jobs) => match jobs.get(&job_id) {
             Some(StoredJob::Finished(result)) => json_response(200, result),
             Some(StoredJob::Failed { error, .. }) => error_response(500, error),
-            Some(StoredJob::Queued(_)) | Some(StoredJob::Running(_)) => {
+            Some(StoredJob::Queued(_) | StoredJob::Running(_)) => {
                 error_response(409, "job is not finished yet")
             }
             None => error_response(404, "job not found"),
@@ -438,7 +435,6 @@ fn error_response(status: u16, message: &str) -> Vec<u8> {
 /// Builds a complete HTTP/1.1 response with standard headers.
 fn raw_response(status: u16, content_type: &str, body: &[u8]) -> Vec<u8> {
     let status_text = match status {
-        200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
         404 => "Not Found",

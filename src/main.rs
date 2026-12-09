@@ -259,14 +259,14 @@ impl CliProgress {
         let total = total.max(1);
         let completed = completed.min(total);
         let percent = completed.saturating_mul(100) / total;
-        let Ok(mut state) = self.state.lock() else {
+        let Ok(mut shown) = self.state.lock() else {
             return;
         };
         let now = Instant::now();
-        let stage_changed = state.last_stage != Some(stage);
-        let percent_changed = state.last_percent != percent;
+        let stage_changed = shown.last_stage != Some(stage);
+        let percent_changed = shown.last_percent != percent;
         let is_complete = completed >= total;
-        let due = state
+        let due = shown
             .last_render
             .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(100));
 
@@ -283,15 +283,15 @@ impl CliProgress {
             completed,
             total
         );
-        let pad = state.last_width.saturating_sub(message.len());
+        let pad = shown.last_width.saturating_sub(message.len());
         eprint!("{message}{:pad$}", "");
         let _ = io::stderr().flush();
 
-        state.last_stage = Some(stage);
-        state.last_percent = percent;
-        state.last_render = Some(now);
-        state.last_width = message.len();
-        state.rendered = true;
+        shown.last_stage = Some(stage);
+        shown.last_percent = percent;
+        shown.last_render = Some(now);
+        shown.last_width = message.len();
+        shown.rendered = true;
     }
 
     /// Finalizes the display with a one-line summary.
@@ -472,8 +472,7 @@ fn download_database_selection(selection: &str, output_dir: &Path) -> Result<(),
     } else {
         vec![*resolve_spectral_database(selection).ok_or_else(|| {
             format!(
-                "unknown database '{}'; run `spectral-matcher db list` to see valid ids",
-                selection
+                "unknown database '{selection}'; run `spectral-matcher db list` to see valid ids"
             )
         })?]
     };
@@ -745,8 +744,7 @@ fn validate_search_taxonomy_query(
         accepted.accepted_name,
         accepted
             .ott_id
-            .map(|ott_id| format!(" (ott_id {ott_id})"))
-            .unwrap_or_default()
+            .map_or_default(|ott_id| format!(" (ott_id {ott_id})"))
     );
     Ok(())
 }
@@ -949,6 +947,8 @@ fn save_network_csvs(
     dir: &Path,
     artifact: &spectral_matcher::NetworkArtifact,
 ) -> Result<(), String> {
+    use std::fmt::Write as _;
+
     std::fs::create_dir_all(dir)
         .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
     let nodes_path = dir.join("nodes.csv");
@@ -964,24 +964,28 @@ fn save_network_csvs(
     let mut nodes_csv = String::from("node_id,precursor_mz,num_peaks,component_id,degree\n");
     for node in &artifact.network.nodes {
         let node_id = &exported_ids[node.id];
-        nodes_csv.push_str(&format!(
-            "{},{:.6},{},{},{}\n",
+        writeln!(
+            nodes_csv,
+            "{},{:.6},{},{},{}",
             escape_csv(node_id),
             node.precursor_mz,
             node.num_peaks,
             node.component_id,
             node.degree
-        ));
+        )
+        .map_err(|err| err.to_string())?;
     }
     let mut edges_csv = String::from("source,target,score,matches\n");
     for edge in &artifact.network.edges {
-        edges_csv.push_str(&format!(
-            "{},{},{:.8},{}\n",
+        writeln!(
+            edges_csv,
+            "{},{},{:.8},{}",
             escape_csv(&exported_ids[edge.source]),
             escape_csv(&exported_ids[edge.target]),
             edge.score,
             edge.matches
-        ));
+        )
+        .map_err(|err| err.to_string())?;
     }
     std::fs::write(&nodes_path, nodes_csv)
         .map_err(|err| format!("failed to write {}: {err}", nodes_path.display()))?;

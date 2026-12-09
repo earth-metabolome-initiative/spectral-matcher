@@ -281,20 +281,19 @@ pub fn export_consensus_tsv(
             values[6] = annotation.support_count.to_string();
             values[7] = annotation.support_hit_count.to_string();
             values[8] = annotation.support_libraries.join(";");
-            values[9] = annotation.representative_input_name.clone();
-            values[10] = annotation.representative_library_source_label.clone();
+            values[9].clone_from(&annotation.representative_input_name);
+            values[10].clone_from(&annotation.representative_library_source_label);
             values[11] = annotation.representative_rank.to_string();
             values[12] = annotation
                 .representative_rank_before_taxonomy
-                .map(|value| value.to_string())
-                .unwrap_or_default();
+                .map_or_default(|value| value.to_string());
             values[13] = format!("{:.8}", annotation.representative_spectral_score);
             values[14] = format!("{:.8}", annotation.representative_taxonomic_score);
             values[15] = format!("{:.8}", annotation.representative_combined_score);
             values[16] = annotation.representative_matches.to_string();
             values[17] = format!("{:.6}", annotation.representative_precursor_mz);
             values[18] = format!("{:.4}", annotation.representative_ms1_deviation_ppm);
-            values[19] = annotation.representative_raw_name.clone();
+            values[19].clone_from(&annotation.representative_raw_name);
             values[20] = annotation
                 .representative_shared_rank
                 .clone()
@@ -324,28 +323,23 @@ pub fn export_consensus_tsv(
                     annotation
                         .best_rank_by_input
                         .get(input_name)
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
+                        .map_or_default(ToString::to_string),
                     annotation
                         .best_spectral_score_by_input
                         .get(input_name)
-                        .map(|value| format!("{value:.8}"))
-                        .unwrap_or_default(),
+                        .map_or_default(|value| format!("{value:.8}")),
                     annotation
                         .best_taxonomic_score_by_input
                         .get(input_name)
-                        .map(|value| format!("{value:.8}"))
-                        .unwrap_or_default(),
+                        .map_or_default(|value| format!("{value:.8}")),
                     annotation
                         .best_combined_score_by_input
                         .get(input_name)
-                        .map(|value| format!("{value:.8}"))
-                        .unwrap_or_default(),
+                        .map_or_default(|value| format!("{value:.8}")),
                     annotation
                         .best_matches_by_input
                         .get(input_name)
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
+                        .map_or_default(ToString::to_string),
                 ]);
             } else {
                 values.extend([

@@ -186,10 +186,10 @@ fn merge_query_hits(
                 .clone()
                 .or_else(|| full_inchikey.as_deref().and_then(short_inchikey))
                 .or_else(|| short_inchikey_from_metadata(library_meta));
-            let group_key = short_key
-                .as_ref()
-                .map(|value| format!("short:{value}"))
-                .unwrap_or_else(|| format!("unique:{}:{}", input.index, hit.library_index));
+            let group_key = short_key.as_ref().map_or_else(
+                || format!("unique:{}:{}", input.index, hit.library_index),
+                |value| format!("short:{value}"),
+            );
             let candidate = SupportCandidate {
                 input_index: input.index,
                 input_name: input.name.clone(),
@@ -256,8 +256,7 @@ fn finalize_group(
         let weight = inputs
             .iter()
             .find(|input| input.index == hit.input_index)
-            .map(|input| input.weight)
-            .unwrap_or(1.0);
+            .map_or(1.0, |input| input.weight);
         consensus_score += weight / (params.rrf_k + hit.rank as f64);
         best_rank_by_input.insert(hit.input_name.clone(), hit.rank);
         best_spectral_score_by_input.insert(hit.input_name.clone(), hit.spectral_score);
@@ -383,8 +382,8 @@ fn consensus_annotation_order(
 fn normalize_header_key(value: &str) -> String {
     value
         .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .flat_map(|ch| ch.to_lowercase())
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(char::to_lowercase)
         .collect()
 }
 

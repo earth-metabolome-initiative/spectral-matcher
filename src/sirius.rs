@@ -162,17 +162,16 @@ pub(super) fn run(path: &Path) -> Result<()> {
         "config must contain at least one [[jobs]] entry"
     );
     for job in batch.jobs {
-        let output = match job.output_json {
-            Some(path) => path,
-            None => {
-                let root = batch
-                    .output_dir
-                    .as_deref()
-                    .context("set output_dir or output_json")?;
-                let name = super::output_job_name("import-sirius", job.name.as_deref())
-                    .map_err(anyhow::Error::msg)?;
-                root.join(name).join("candidates.json")
-            }
+        let output = if let Some(path) = job.output_json {
+            path
+        } else {
+            let root = batch
+                .output_dir
+                .as_deref()
+                .context("set output_dir or output_json")?;
+            let name = super::output_job_name("import-sirius", job.name.as_deref())
+                .map_err(anyhow::Error::msg)?;
+            root.join(name).join("candidates.json")
         };
         let mut artifact = submissions(&job.submitted_features_tsv)
             .with_context(|| format!("reading {}", job.submitted_features_tsv.display()))?;
