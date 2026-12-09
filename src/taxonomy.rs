@@ -52,6 +52,7 @@ impl TaxonomicRank {
     ];
 
     /// Human-readable lowercase label for the rank.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Domain => "domain",
@@ -68,6 +69,7 @@ impl TaxonomicRank {
     }
 
     /// Integer score used when turning a deepest shared rank into a taxonomic bonus.
+    #[must_use]
     pub fn score(self) -> u8 {
         match self {
             Self::Domain => 1,
@@ -107,16 +109,19 @@ pub struct TaxonomyLineage {
 
 impl TaxonomyLineage {
     /// Creates a lineage directly from rank-ordered optional values.
+    #[must_use]
     pub fn from_rank_values(values: [Option<String>; 10]) -> Self {
         Self { ranks: values }
     }
 
     /// Returns the value stored for a given rank, if present.
+    #[must_use]
     pub fn value_for(&self, rank: TaxonomicRank) -> Option<&str> {
         self.ranks[rank.index()].as_deref()
     }
 
     /// Returns the specificity score of the deepest populated rank.
+    #[must_use]
     pub fn specificity_score(&self) -> usize {
         TaxonomicRank::ALL
             .iter()
@@ -126,6 +131,7 @@ impl TaxonomyLineage {
     }
 
     /// Returns the deepest rank shared by both lineages, if any.
+    #[must_use]
     pub fn deepest_shared_rank(&self, other: &Self) -> Option<TaxonomicRank> {
         TaxonomicRank::ALL.iter().rev().copied().find(|rank| {
             match (self.value_for(*rank), other.value_for(*rank)) {
@@ -136,6 +142,7 @@ impl TaxonomyLineage {
     }
 
     /// Returns a copy of the lineage truncated at the requested rank.
+    #[must_use]
     pub fn truncated_to(&self, rank: TaxonomicRank) -> Self {
         let mut ranks: [Option<String>; 10] = Default::default();
         for candidate in TaxonomicRank::ALL {
@@ -224,6 +231,7 @@ pub struct LotusMetadataIndex {
 
 impl LotusMetadataIndex {
     /// Resolves a user-provided query string into a lineage using LOTUS metadata.
+    #[must_use]
     pub fn resolve_query_lineage(&self, input: &str) -> Option<ResolvedLotusQuery> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -300,11 +308,19 @@ impl LotusMetadataIndex {
 }
 
 /// Parses LOTUS metadata from in-memory CSV bytes.
+///
+/// # Errors
+///
+/// Returns an error when the header cannot be read or lacks a required column, when a row has a different number of cells than the header, or when a row contains a line break inside a cell.
 pub fn load_lotus_bytes(bytes: &[u8]) -> Result<LotusMetadataIndex, String> {
     parse_lotus_reader(bytes)
 }
 
 /// Loads LOTUS metadata from a CSV file on disk.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read, and in the cases listed for [`load_lotus_bytes`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_lotus_path(path: &std::path::Path) -> Result<LotusMetadataIndex, String> {
     let bytes =
@@ -313,6 +329,10 @@ pub fn load_lotus_path(path: &std::path::Path) -> Result<LotusMetadataIndex, Str
 }
 
 /// Validates a taxon name against the OpenTree Taxonomic Name Resolution Service.
+///
+/// # Errors
+///
+/// Returns an error when `query` is blank, when the service cannot be reached or answers with an error or an unreadable body, or when it returns no accepted exact match or more than one.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn validate_otol_taxon_name(
     query: &str,
@@ -375,6 +395,7 @@ pub fn short_inchikey_from_record<T>(record: &SpectrumRecord<T>) -> Option<Strin
     best.map(|(_, value)| value)
 }
 
+#[must_use]
 pub fn short_inchikey(value: &str) -> Option<String> {
     let trimmed = value.trim().trim_matches('"');
     if trimmed.is_empty() {

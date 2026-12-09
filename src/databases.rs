@@ -50,11 +50,13 @@ const SPECTRAL_DATABASES: [SpectralDatabase; 3] = [
 ];
 
 /// Returns the built-in curated spectral database registry.
+#[must_use]
 pub fn spectral_databases() -> &'static [SpectralDatabase] {
     &SPECTRAL_DATABASES
 }
 
 /// Resolves a database by id, display name, or filename.
+#[must_use]
 pub fn resolve_spectral_database(input: &str) -> Option<&'static SpectralDatabase> {
     let needle = normalize_label(input);
     spectral_databases().iter().find(|database| {
@@ -80,6 +82,10 @@ fn normalize_label(input: &str) -> String {
 }
 
 /// Downloads a curated spectral database into `output_dir`, reporting byte progress as data arrives.
+///
+/// # Errors
+///
+/// Returns an error when the output directory or the downloaded file cannot be written, or when the download cannot start, is refused by the server, or breaks off.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn download_spectral_database<F>(
     database: &SpectralDatabase,

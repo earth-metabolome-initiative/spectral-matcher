@@ -41,6 +41,7 @@ impl SimilarityMetric {
     ];
 
     /// Stable string label used in configs, JSON artifacts, and CLI output.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::HungarianCosine => "HungarianCosine",
@@ -55,6 +56,7 @@ impl SimilarityMetric {
     }
 
     /// Short user-facing description of the metric.
+    #[must_use]
     pub fn description(self) -> &'static str {
         match self {
             Self::HungarianCosine => {
@@ -171,6 +173,7 @@ pub struct MetricIndex {
 
 impl MetricIndex {
     /// Builds an index for metrics with a compatible flash backend.
+    #[must_use]
     pub fn new(params: ComputeParams, library: &[SpectrumRecord]) -> Option<Result<Self, String>> {
         Self::build_with_filter(params, library, PepmassFilter::disabled())
     }
@@ -280,6 +283,7 @@ impl MetricIndex {
     }
 
     /// Creates reusable per-query scratch storage for this index.
+    #[must_use]
     pub fn new_search_state(&self) -> MetricIndexSearchState {
         match &self.inner {
             MetricIndexInner::Cosine(index) | MetricIndexInner::ModifiedCosine(index) => {
@@ -292,6 +296,10 @@ impl MetricIndex {
     }
 
     /// Searches the indexed library for spectra that share at least one peak.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index rejects the query spectrum, or when `state` was created for another metric.
     pub fn search_with_state(
         &self,
         query: &SpectrumRecord,
@@ -339,6 +347,10 @@ fn indexed_similarity(result: FlashSearchResult) -> IndexedSimilarity {
 
 impl MetricScorer {
     /// Builds a configured scorer for the requested metric and weighting parameters.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the metric rejects the tolerance or weighting parameters.
     pub fn new(params: ComputeParams) -> Result<Self, String> {
         let inner = match params.metric {
             SimilarityMetric::HungarianCosine => HungarianCosine::new(
@@ -403,6 +415,10 @@ impl MetricScorer {
     }
 
     /// Computes a similarity score and matched-peak count for a spectrum pair.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the metric cannot score the pair.
     pub fn similarity(
         &self,
         left: &GenericSpectrum,
@@ -447,6 +463,10 @@ Use HungarianCosine or ModifiedHungarianCosine for general-purpose scoring.",
 }
 
 /// Applies any metric-specific preprocessing needed before scoring starts.
+///
+/// # Errors
+///
+/// Returns an error when the peak cleaner or the close-peak merger rejects the parameters, or when a filtered spectrum cannot be rebuilt.
 pub fn preprocess_spectra_for_metric<T>(
     spectra: Vec<SpectrumRecord<T>>,
     params: ComputeParams,

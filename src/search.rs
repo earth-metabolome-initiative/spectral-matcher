@@ -76,11 +76,13 @@ pub struct NativeSearchHandle {
 
 impl NativeSearchHandle {
     /// Returns the total number of query/library pairs to evaluate.
+    #[must_use]
     pub fn total(&self) -> usize {
         self.total
     }
 
     /// Returns the number of pairs processed so far.
+    #[must_use]
     pub fn done(&self) -> usize {
         self.done.load(Ordering::Relaxed)
     }
@@ -91,6 +93,7 @@ impl NativeSearchHandle {
     }
 
     /// Non-blocking poll for a completed search result.
+    #[must_use]
     pub fn try_recv(&self) -> Option<SearchMessage> {
         self.rx.try_recv().ok()
     }
@@ -269,11 +272,13 @@ fn network_missing_precursor_policy(parse: &ParseConfig) -> MissingPrecursorMz {
 }
 
 /// Returns the total number of query/library comparisons for a search job.
+#[must_use]
 pub fn total_search_pairs(query_count: usize, library_count: usize) -> usize {
     query_count.saturating_mul(library_count)
 }
 
 /// Returns the number of unique pair slots in an upper-triangular all-vs-all matrix.
+#[must_use]
 pub fn total_pairs(count: usize) -> usize {
     count.saturating_mul(count.saturating_add(1)) / 2
 }
@@ -390,6 +395,10 @@ fn effective_search_params(
 }
 
 /// Runs a direct library search without artifact enrichment or progress callbacks.
+///
+/// # Errors
+///
+/// Returns an error when the metric rejects its parameters, or rejects a spectrum during preprocessing, index construction or scoring.
 pub fn search_library(
     queries: Vec<SpectrumRecord>,
     library: Vec<SpectrumRecord>,
@@ -459,6 +468,10 @@ pub fn search_library(
 }
 
 /// Builds a network artifact from a request without surfacing progress.
+///
+/// # Errors
+///
+/// Returns an error when the request names no MGF source, when the MGF is rejected as by [`load_mgf_bytes`](crate::mgf::load_mgf_bytes), or when the metric rejects its parameters or a spectrum.
 pub fn build_network_artifact(request: NetworkRequest) -> Result<NetworkArtifact, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -514,6 +527,10 @@ pub fn build_network_artifact(request: NetworkRequest) -> Result<NetworkArtifact
 }
 
 /// Runs a search request without surfacing progress.
+///
+/// # Errors
+///
+/// Returns an error when a request names no MGF source, when an MGF is rejected as by [`load_mgf_bytes`](crate::mgf::load_mgf_bytes), when a taxonomy table is rejected, or when the metric rejects its parameters or a spectrum.
 pub fn run_search_request(request: SearchRequest) -> Result<SearchArtifact, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -586,6 +603,10 @@ pub fn run_search_request(request: SearchRequest) -> Result<SearchArtifact, Stri
 }
 
 /// Builds a network artifact while reporting stage progress.
+///
+/// # Errors
+///
+/// Returns an error in the cases listed for [`build_network_artifact`], and when `is_cancelled` reports a cancellation.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn build_network_artifact_with_progress<F>(
     request: NetworkRequest,
@@ -679,6 +700,10 @@ where
 }
 
 /// Runs a search request while reporting stage progress.
+///
+/// # Errors
+///
+/// Returns an error in the cases listed for [`run_search_request`], and when `is_cancelled` reports a cancellation.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_search_request_with_progress<F>(
     request: SearchRequest,
@@ -1083,6 +1108,7 @@ fn file_fingerprint(path: &Path) -> Result<FileFingerprint, String> {
 }
 
 /// Starts a background native search worker over already-loaded query and library spectra.
+#[must_use]
 pub fn start_native_search(
     queries: Vec<SpectrumRecord>,
     library: Vec<SpectrumRecord>,
@@ -1221,6 +1247,11 @@ pub struct IncrementalSearchState {
 }
 
 impl IncrementalSearchState {
+    /// Prepares a search of `queries` against `library` that advances through [`step`](Self::step).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the metric rejects its parameters, or rejects a spectrum during preprocessing.
     pub fn new(
         queries: Vec<SpectrumRecord>,
         library: Vec<SpectrumRecord>,
@@ -1244,10 +1275,12 @@ impl IncrementalSearchState {
         })
     }
 
+    #[must_use]
     pub fn total(&self) -> usize {
         self.total
     }
 
+    #[must_use]
     pub fn done(&self) -> usize {
         self.done
     }
@@ -1256,6 +1289,11 @@ impl IncrementalSearchState {
         self.cancel = true;
     }
 
+    /// Scores up to `budget` query and library pairs, and at least one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the metric fails to score a pair.
     pub fn step(&mut self, budget: usize) -> Result<IncrementalSearchStep, String> {
         if self.cancel {
             return Ok(IncrementalSearchStep::Cancelled);

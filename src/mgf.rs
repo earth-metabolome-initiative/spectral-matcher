@@ -50,32 +50,41 @@ pub struct NativeLoadHandle {
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeLoadHandle {
     /// Returns the total size of the input file in bytes.
+    #[must_use]
     pub fn total_bytes(&self) -> u64 {
         self.total_bytes
     }
 
     /// Returns the latest processed byte count reported by the parser thread.
+    #[must_use]
     pub fn processed_bytes(&self) -> u64 {
         self.processed_bytes.load(Ordering::Relaxed)
     }
 
     /// Returns the number of accepted spectra seen so far.
+    #[must_use]
     pub fn accepted(&self) -> usize {
         self.accepted.load(Ordering::Relaxed)
     }
 
     /// Returns the number of `BEGIN IONS` blocks seen so far.
+    #[must_use]
     pub fn ions_blocks(&self) -> usize {
         self.ions_blocks.load(Ordering::Relaxed)
     }
 
     /// Non-blocking poll for a completed load result.
+    #[must_use]
     pub fn try_recv(&self) -> Option<NativeLoadMessage> {
         self.rx.try_recv().ok()
     }
 }
 
 /// Loads and parses an MGF file from disk.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be opened, and in the cases listed for [`load_mgf_bytes`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_mgf_path(
     path: &Path,
@@ -121,6 +130,10 @@ pub(crate) fn load_mgf_path_with_policy(
 }
 
 /// Starts a background MGF load and exposes progress through a [`NativeLoadHandle`].
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be inspected or opened. Parse errors arrive later through the handle.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_native_mgf_load(
     path: &Path,
@@ -217,6 +230,10 @@ pub(crate) fn start_native_mgf_load_with_policy(
 }
 
 /// Loads and parses MGF data from in-memory bytes.
+///
+/// # Errors
+///
+/// Returns an error when a line cannot be read, when a kept spectrum lacks the `identifier` header or has it empty, when two kept spectra share an identifier, or when a spectrum cannot be built from its peaks.
 pub fn load_mgf_bytes(
     source_label: &str,
     bytes: &[u8],
@@ -281,6 +298,10 @@ fn selected_spectrum_id(spec: &ParsedSpectrum, identifier: &str) -> Result<Strin
 }
 
 /// Starts a browser-side file load for wasm callers.
+///
+/// # Errors
+///
+/// The outer result is always `Ok`. The promise resolves to an error when the browser cannot read the file, and in the cases listed for [`load_mgf_bytes`].
 #[cfg(target_arch = "wasm32")]
 pub fn load_mgf_file_for_wasm(
     source_label: &str,
