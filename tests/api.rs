@@ -286,7 +286,7 @@ fn async_search_job_endpoints_work() {
         spectral_matcher::MatcherJobResult::LibrarySearch(artifact) => {
             assert_eq!(artifact.result.hits.len(), 1);
         }
-        _ => panic!("unexpected result kind"),
+        spectral_matcher::MatcherJobResult::Network(_) => panic!("unexpected result kind"),
     }
 }
 

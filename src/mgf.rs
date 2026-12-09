@@ -452,7 +452,7 @@ fn parse_mgf_reader_local_with_progress<R: BufRead, F: FnMut(u64, ParseStats)>(
                     }
                     _ => {}
                 }
-            } else if line.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
+            } else if line.as_bytes().first().is_some_and(u8::is_ascii_digit) {
                 let mut parts = line.split_whitespace();
                 if let (Some(mz), Some(intensity)) = (parts.next(), parts.next())
                     && let (Ok(mz), Ok(intensity)) = (mz.parse::<f64>(), intensity.parse::<f64>())
@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn preserves_arbitrary_headers_with_normalized_keys() {
-        let input = br#"
+        let input = br"
 BEGIN IONS
 name=Example
 Adduct=[M+H]+
@@ -630,7 +630,7 @@ PEPMASS=123.45
 10 100
 20 50
 END IONS
-"#;
+";
 
         let loaded = load_mgf_bytes("test.mgf", input, "NAME", 2, 100).expect("mgf should parse");
         let meta = &loaded.spectra[0].meta;
@@ -642,7 +642,7 @@ END IONS
 
     #[test]
     fn keeps_fixed_fields_alongside_headers() {
-        let input = br#"
+        let input = br"
 BEGIN IONS
 TITLE=Title A
 FEATURE_ID=feat-1
@@ -654,7 +654,7 @@ PRECURSOR_MZ=321.0
 10 100
 20 50
 END IONS
-"#;
+";
 
         let loaded =
             load_mgf_bytes("test.mgf", input, "FEATURE_ID", 2, 100).expect("mgf should parse");
@@ -670,7 +670,7 @@ END IONS
 
     #[test]
     fn rejects_duplicate_spectrum_ids() {
-        let input = br#"
+        let input = br"
 BEGIN IONS
 FEATURE_ID=dup
 PEPMASS=100
@@ -681,11 +681,10 @@ FEATURE_ID=dup
 PEPMASS=101
 20 50
 END IONS
-"#;
+";
 
-        let err = match load_mgf_bytes("test.mgf", input, "FEATURE_ID", 1, 100) {
-            Ok(_) => panic!("duplicate ids should fail"),
-            Err(err) => err,
+        let Err(err) = load_mgf_bytes("test.mgf", input, "FEATURE_ID", 1, 100) else {
+            panic!("duplicate ids should fail")
         };
         assert!(err.contains("duplicate spectrum_id 'dup'"));
     }
@@ -697,9 +696,9 @@ END IONS
             "BEGIN IONS\nFEATURE_ID=dup\nMSLEVEL=2\nPEPMASS=100\n10 100\n20 80\n30 60\n40 40\n50 20\nEND IONS\n",
             "BEGIN IONS\nFEATURE_ID=dup\nMSLEVEL=2\nPEPMASS=100\n10 100\n20 80\n30 60\n40 40\n50 20\nEND IONS\n",
         );
-        let err = match load_mgf_bytes("duplicate.mgf", input.as_bytes(), "FEATURE_ID", 5, 100) {
-            Ok(_) => panic!("duplicate MS2 ids should fail"),
-            Err(err) => err,
+        let Err(err) = load_mgf_bytes("duplicate.mgf", input.as_bytes(), "FEATURE_ID", 5, 100)
+        else {
+            panic!("duplicate MS2 ids should fail")
         };
         assert!(err.contains("duplicate spectrum_id 'dup'"));
     }
