@@ -851,7 +851,7 @@ fn run_consensus_job(
         &left_name,
         left,
         &right_name,
-        right,
+        &right,
         job.merge,
         job.output.query_key,
     )

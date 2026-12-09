@@ -20,15 +20,15 @@ pub fn merge_search_artifacts(
     left_name: &str,
     left: SearchArtifact,
     right_name: &str,
-    right: SearchArtifact,
+    right: &SearchArtifact,
     merge: ConsensusMergeParams,
     query_key: Option<SearchQueryKey>,
 ) -> Result<ConsensusArtifact, String> {
-    validate_merge_inputs(&left, &right)?;
+    validate_merge_inputs(&left, right)?;
     validate_merge_params(&merge)?;
 
     let query_key = query_key.unwrap_or(left.query_key);
-    let queries = left.query_spectra.clone();
+    let queries = &left.query_spectra;
     let inputs = [
         MergeInput {
             index: 0,
@@ -39,7 +39,7 @@ pub fn merge_search_artifacts(
         MergeInput {
             index: 1,
             name: right_name.to_string(),
-            artifact: &right,
+            artifact: right,
             weight: merge.right_weight,
         },
     ];
@@ -68,12 +68,12 @@ pub fn merge_search_artifacts(
             taxonomic_query: input.artifact.result.taxonomic_query.clone(),
         })
         .collect::<Vec<_>>();
-    let tsv = export_consensus_tsv(&result, &queries, query_key, &[left_name, right_name]);
+    let tsv = export_consensus_tsv(&result, queries, query_key, &[left_name, right_name]);
 
     Ok(ConsensusArtifact {
         query_source_label: left.query_source_label,
         query_key,
-        query_spectra: queries,
+        query_spectra: left.query_spectra,
         merge,
         inputs: summaries,
         result,
@@ -445,7 +445,7 @@ mod tests {
             source_scan_usi: None,
             featurelist_feature_id: None,
             headers: BTreeMap::new(),
-            precursor_mz: 100.0 + id as f64,
+            precursor_mz: 100.0 + f64::from(u32::try_from(id).expect("fixture id fits u32")),
             num_peaks: 3,
         }
     }
@@ -466,7 +466,7 @@ mod tests {
             source_scan_usi: None,
             featurelist_feature_id: None,
             headers,
-            precursor_mz: 200.0 + id as f64,
+            precursor_mz: 200.0 + f64::from(u32::try_from(id).expect("fixture id fits u32")),
             num_peaks: 5,
         }
     }
@@ -484,7 +484,7 @@ mod tests {
             rank,
             rank_before_taxonomy: Some(rank + 1),
             spectral_score: combined_score - 1.0,
-            ms1_deviation_ppm: rank as f64,
+            ms1_deviation_ppm: f64::from(u32::try_from(rank).expect("fixture rank fits u32")),
             taxonomic_score: 1.0,
             combined_score,
             matches: 6,
@@ -577,7 +577,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )
@@ -621,7 +621,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )
@@ -649,7 +649,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )
@@ -692,7 +692,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )
@@ -726,7 +726,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )
@@ -757,7 +757,7 @@ mod tests {
             "gnps",
             left,
             "isdb",
-            right,
+            &right,
             ConsensusMergeParams::default(),
             None,
         )

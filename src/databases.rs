@@ -118,7 +118,7 @@ where
     let mut file = std::fs::File::create(&partial)
         .map_err(|err| format!("failed to create {}: {err}", partial.display()))?;
     let mut downloaded = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = vec![0_u8; 64 * 1024];
     loop {
         let read = response
             .read(&mut buffer)

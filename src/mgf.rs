@@ -398,15 +398,15 @@ fn parse_mgf_reader_local_with_progress<R: BufRead, F: FnMut(u64, ParseStats)>(
                 on_progress(processed_bytes, stats);
                 continue;
             }
-            let raw_name = preferred_name(
-                &name,
-                &title,
-                &compound_name,
-                &feature_id,
-                &featurelist_feature_id,
-                &source_scan_usi,
-                &scans,
-            );
+            let raw_name = preferred_name([
+                name.as_deref(),
+                title.as_deref(),
+                compound_name.as_deref(),
+                feature_id.as_deref(),
+                featurelist_feature_id.as_deref(),
+                source_scan_usi.as_deref(),
+                scans.as_deref(),
+            ]);
             let precursor_mz = match (precursor_mz.take(), missing_precursor_policy) {
                 (Some(pmz), _) => Some(pmz),
                 (None, MissingPrecursorMz::Reject) => None,
@@ -492,22 +492,9 @@ fn parse_mgf_reader_local_with_progress<R: BufRead, F: FnMut(u64, ParseStats)>(
     Ok((spectra, stats))
 }
 
-fn preferred_name(
-    name: &Option<String>,
-    title: &Option<String>,
-    compound_name: &Option<String>,
-    feature_id: &Option<String>,
-    featurelist_feature_id: &Option<String>,
-    source_scan_usi: &Option<String>,
-    scans: &Option<String>,
-) -> Option<String> {
-    name.clone()
-        .or_else(|| title.clone())
-        .or_else(|| compound_name.clone())
-        .or_else(|| feature_id.clone())
-        .or_else(|| featurelist_feature_id.clone())
-        .or_else(|| source_scan_usi.clone())
-        .or_else(|| scans.clone())
+/// Returns the first candidate name that is present, in order of preference.
+fn preferred_name(candidates: [Option<&str>; 7]) -> Option<String> {
+    candidates.into_iter().flatten().next().map(str::to_owned)
 }
 
 fn sanitize_name(raw_name: &str) -> String {

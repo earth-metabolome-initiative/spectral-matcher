@@ -615,7 +615,8 @@ mod tests {
     use super::{SearchQueryKey, export_search_json, export_search_tsv, push_tsv_row};
 
     fn spectrum_record(id: usize, raw_name: &str, headers: &[(&str, &str)]) -> SpectrumRecord {
-        let spectrum = GenericSpectrum::with_capacity(100.0 + id as f64, 0).expect("spectrum");
+        let precursor_mz = 100.0 + f64::from(u32::try_from(id).expect("fixture id fits u32"));
+        let spectrum = GenericSpectrum::with_capacity(precursor_mz, 0).expect("spectrum");
         let mut header_map = BTreeMap::new();
         for (key, value) in headers {
             header_map.insert((*key).to_string(), (*value).to_string());
@@ -632,7 +633,7 @@ mod tests {
                 source_scan_usi: None,
                 featurelist_feature_id: Some(format!("flf_{id}")),
                 headers: header_map,
-                precursor_mz: 100.0 + id as f64,
+                precursor_mz,
                 num_peaks: 0,
             },
             peaks: Arc::new(Vec::new()),

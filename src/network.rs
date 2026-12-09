@@ -286,7 +286,7 @@ mod tests {
             source_scan_usi: None,
             featurelist_feature_id: None,
             headers: BTreeMap::new(),
-            precursor_mz: 100.0 + id as f64,
+            precursor_mz: 100.0 + f64::from(u32::try_from(id).expect("fixture id fits u32")),
             num_peaks: 10,
         }
     }
