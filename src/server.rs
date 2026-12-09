@@ -134,7 +134,7 @@ pub fn serve(bind: &str) -> Result<(), String> {
 /// Handles a single HTTP connection from request parsing through response writeback.
 fn handle_connection(mut stream: TcpStream, state: &Arc<ServerState>) -> Result<(), String> {
     let request = read_request(&mut stream)?;
-    let response = handle_request(request, state);
+    let response = handle_request(&request, state);
     stream
         .write_all(&response)
         .map_err(|err| format!("failed to write response: {err}"))?;
@@ -209,7 +209,7 @@ fn find_header_end(buffer: &[u8]) -> Option<usize> {
 }
 
 /// Routes an HTTP request to the matching endpoint handler.
-fn handle_request(request: HttpRequest, state: &Arc<ServerState>) -> Vec<u8> {
+fn handle_request(request: &HttpRequest, state: &Arc<ServerState>) -> Vec<u8> {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/v1/health") => json_response(200, &HealthResponse { status: "ok" }),
         ("POST", "/v1/network") => {

@@ -402,7 +402,7 @@ fn effective_search_params(
 pub fn search_library(
     queries: Vec<SpectrumRecord>,
     library: Vec<SpectrumRecord>,
-    params: LibrarySearchParams,
+    params: &LibrarySearchParams,
 ) -> Result<SearchResult, String> {
     let query_count = queries.len();
     let library_count = library.len();
@@ -412,13 +412,13 @@ pub fn search_library(
     {
         let total = total_search_pairs(query_count, library_count);
         let done = Arc::new(AtomicUsize::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = AtomicBool::new(false);
         let hits = if let Some(index) = MetricIndex::new(params.compute, &library).transpose()? {
             let scratch = IndexedSearchScratch::new(&index);
             score_query_library_pairs_indexed(
                 &queries,
                 &library,
-                &params,
+                params,
                 &index,
                 &scratch,
                 ScoringProgress {
@@ -427,14 +427,14 @@ pub fn search_library(
                     on_progress: &|_, _, _| {},
                     is_cancelled: &|| false,
                 },
-                cancel,
+                &cancel,
             )?
         } else {
             let scorer = MetricScorer::new(params.compute)?;
             score_query_library_pairs(
                 &queries,
                 &library,
-                &params,
+                params,
                 &scorer,
                 ScoringProgress {
                     total,
@@ -442,7 +442,7 @@ pub fn search_library(
                     on_progress: &|_, _, _| {},
                     is_cancelled: &|| false,
                 },
-                cancel,
+                &cancel,
             )?
         }
         .ok_or_else(|| "search was unexpectedly cancelled".to_string())?;
@@ -457,7 +457,7 @@ pub fn search_library(
     #[cfg(target_arch = "wasm32")]
     {
         let scorer = MetricScorer::new(params.compute)?;
-        let candidates = search_candidates(&queries, &library, &params, &scorer)?;
+        let candidates = search_candidates(&queries, &library, params, &scorer)?;
         Ok(SearchResult {
             hits: finalize_search_candidates(candidates, params.top_n),
             query_count,
@@ -568,7 +568,7 @@ pub fn run_search_request(request: SearchRequest) -> Result<SearchArtifact, Stri
         let result = search_library(
             queries.spectra.clone(),
             library.spectra.clone(),
-            search_params,
+            &search_params,
         )?;
         let enriched = build_search_artifact_result(
             result,
@@ -746,7 +746,7 @@ where
         effective_search_params(&request.search, library_processed.len(), taxonomy.is_some());
     let total = total_search_pairs(queries_processed.len(), library_processed.len());
     let done = Arc::new(AtomicUsize::new(0));
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = AtomicBool::new(false);
     on_progress(JobProgressStage::Scoring, 0, total as u64);
     let index = prepared_library
         .index
@@ -776,7 +776,7 @@ where
                 on_progress: &on_progress,
                 is_cancelled: &is_cancelled,
             },
-            cancel,
+            &cancel,
         )?
     } else {
         let scorer = MetricScorer::new(search_params.compute)?;
@@ -791,7 +791,7 @@ where
                 on_progress: &on_progress,
                 is_cancelled: &is_cancelled,
             },
-            cancel,
+            &cancel,
         )?
     }
     .ok_or_else(|| "search was unexpectedly cancelled".to_string())?;
@@ -967,6 +967,7 @@ fn prepare_loaded_library(
 
 /// Parse settings that decide which spectra of an MGF source are kept and how they are identified.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
 struct SpectraSelection<'a> {
     identifier: &'a str,
     min_peaks: usize,
@@ -1165,7 +1166,7 @@ pub fn start_native_search(
                         on_progress: &|_, _, _| {},
                         is_cancelled: &|| false,
                     },
-                    cancel_for_thread,
+                    &cancel_for_thread,
                 )
             } else {
                 let scorer = match MetricScorer::new(params.compute) {
@@ -1186,7 +1187,7 @@ pub fn start_native_search(
                         on_progress: &|_, _, _| {},
                         is_cancelled: &|| false,
                     },
-                    cancel_for_thread,
+                    &cancel_for_thread,
                 )
             };
 
@@ -1438,7 +1439,7 @@ fn score_query_library_pairs(
         impl Fn(JobProgressStage, u64, u64) + Sync,
         impl Fn() -> bool + Sync,
     >,
-    cancel_worker: Arc<AtomicBool>,
+    cancel_worker: &AtomicBool,
 ) -> Result<Option<Vec<CandidateHit>>, String> {
     let ScoringProgress {
         total,
@@ -1467,7 +1468,7 @@ fn score_query_library_pairs(
     let error = Arc::new(Mutex::new(None::<String>));
     let error_worker = Arc::clone(&error);
     let done_for_iter = Arc::clone(&done_worker);
-    let cancel_for_iter = Arc::clone(&cancel_worker);
+    let cancel_for_iter = cancel_worker;
     let report_every = progress_report_every(total);
 
     let candidates: Vec<SearchCandidate> = queries
@@ -1509,7 +1510,7 @@ fn score_query_library_pairs(
                 }
             }
 
-            let cancel = &cancel_for_iter;
+            let cancel = cancel_for_iter;
             let error_slot = &error_worker;
             compatible.iter().filter_map(move |&(_, library_idx)| {
                 if cancel.load(Ordering::Relaxed) || is_cancelled() {
@@ -1579,7 +1580,7 @@ fn score_query_library_pairs_indexed(
         impl Fn(JobProgressStage, u64, u64) + Sync,
         impl Fn() -> bool + Sync,
     >,
-    cancel_worker: Arc<AtomicBool>,
+    cancel_worker: &AtomicBool,
 ) -> Result<Option<Vec<CandidateHit>>, String> {
     let ScoringProgress {
         total,
@@ -1590,7 +1591,7 @@ fn score_query_library_pairs_indexed(
     let error = Arc::new(Mutex::new(None::<String>));
     let error_worker = Arc::clone(&error);
     let done_for_iter = Arc::clone(&done_worker);
-    let cancel_for_iter = Arc::clone(&cancel_worker);
+    let cancel_for_iter = cancel_worker;
     let report_every = progress_report_every(total);
 
     let candidates: Vec<SearchCandidate> = queries
@@ -2322,7 +2323,7 @@ mod tests {
         let result = search_library(
             vec![query],
             library,
-            LibrarySearchParams {
+            &LibrarySearchParams {
                 compute: base_compute_params(SimilarityMetric::HungarianCosine),
                 precursor_mz_tolerance: (100.0_f64 - 100.1).abs(),
                 min_matched_peaks: 3,
@@ -2374,7 +2375,7 @@ mod tests {
                 top_n: 2,
             };
             let parallel =
-                search_library(queries.clone(), library.clone(), params.clone()).expect("search");
+                search_library(queries.clone(), library.clone(), &params).expect("search");
             let mut incremental =
                 IncrementalSearchState::new(queries.clone(), library.clone(), params)
                     .expect("incremental search");
@@ -2797,7 +2798,7 @@ mod tests {
         let result = search_library(
             queries,
             library,
-            LibrarySearchParams {
+            &LibrarySearchParams {
                 compute: base_compute_params(SimilarityMetric::LinearCosine),
                 precursor_mz_tolerance: 0.05,
                 min_matched_peaks: 2,

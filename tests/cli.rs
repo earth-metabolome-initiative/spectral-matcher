@@ -564,7 +564,7 @@ fn library_meta(id: usize, raw_name: &str, inchikey: &str) -> SpectrumMetadata {
         source_scan_usi: None,
         featurelist_feature_id: None,
         headers,
-        precursor_mz: 200.0 + id as f64,
+        precursor_mz: 200.0 + f64::from(u32::try_from(id).expect("fixture id fits u32")),
         num_peaks: 5,
     }
 }
