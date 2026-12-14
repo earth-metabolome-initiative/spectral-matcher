@@ -194,6 +194,17 @@ With `output_dir = "out"`, the CLI derives search outputs as `<output_dir>/<name
 
 When taxonomic reranking is requested, the hit's `matched_lotus_inchikey`, `matched_lotus_structure_wikidata`, `matched_lotus_reference_wikidata`, and `matched_lotus_reference_doi` in search JSON identify the **specific selected LOTUS biosource row** (when the optional CSV columns are available). The library hit's full InChIKey can differ from that row's full key because reranking joins on the first 14 InChIKey characters. A species-level bonus means a *related structure* has that recorded biosource, not that the library candidate's exact Wikidata item has a direct occurrence claim.
 
+### Minimum rank for the taxonomic bonus
+
+The taxonomic score of a hit is the integer score of the deepest rank its LOTUS occurrence shares with the sample, from 1 for domain to 10 for varietas. It is added to a spectral score of at most 1, so any bonus outranks any spectral difference. `min_bonus_rank` under `[jobs.taxonomy]` names the broadest shared rank that still earns this bonus.
+
+```toml
+[jobs.taxonomy]
+min_bonus_rank = "family"
+```
+
+With `family`, a hit whose deepest shared rank is family, tribe, genus, species or varietas keeps its score, and a hit sharing only an order, class, phylum, kingdom or domain gets a `taxonomic_score` of 0. Its `matched_shared_rank`, organism and LOTUS references are still reported, so a class-level occurrence stays visible without moving the hit. The accepted values are `domain`, `kingdom`, `phylum`, `class`, `order`, `family`, `tribe`, `genus`, `species` and `varietas`, and any other value stops the job with its name. Without the key every shared rank earns its bonus, as with `domain`. The search JSON records the applied value at `taxonomy.min_bonus_rank`. `rank-sirius` accepts the same key and applies the same rule.
+
 ### Per-feature taxonomy for mixed-species MZmine batches
 
 Do **not** set one `query` taxon for a batch containing multiple sample taxa. For `mapp_batch_00283`, use `mapp_batch_00283_iimn_gnps.mgf` as both the network input and the search query. Copy `config/search_feature_taxonomy.toml` to `config/search.00283.local.toml`, set its `query_mgf` to `../../../mapp-metabolomics-unit/sa2026-dbgi/docs/mapp_project_00050/mapp_batch_00283/results/mzmine/mapp_batch_00283_iimn_gnps.mgf`, and replace the two sample-data paths with:
@@ -317,18 +328,19 @@ candidates_json = "out/standards/candidates.json"
 lotus_csv = "data/lotus/230106_frozen_metadata.csv"
 source_taxa_tsv = "source_taxa.tsv"
 output_json = "out/standards/lotus_ranked.json"
+min_bonus_rank = "family"
 ```
 
-The file describes one job and all four keys are required. `source_taxa.tsv` is tab-separated with the header `mappingFeatureId` then `source_taxon` and at most one row per feature. Feature IDs are matched as exact text against the `features` keys of `candidates.json`. Each taxon is resolved through the LOTUS CSV without a network lookup, as an organism name, a Wikidata QID or a taxon name at any LOTUS rank. Leave a feature out of the table when no source organism applies to it, as for blank and QC spectra.
+The file describes one job. The four paths are required and `min_bonus_rank` is optional, with the values and the default described for `search` under "Minimum rank for the taxonomic bonus". `source_taxa.tsv` is tab-separated with the header `mappingFeatureId` then `source_taxon` and at most one row per feature. Feature IDs are matched as exact text against the `features` keys of `candidates.json`. Each taxon is resolved through the LOTUS CSV without a network lookup, as an organism name, a Wikidata QID or a taxon name at any LOTUS rank. Leave a feature out of the table when no source organism applies to it, as for blank and QC spectra.
 
-Run `spectral-matcher rank-sirius --config rank.toml`. The output repeats `features` unchanged and adds `lotus_order`, which maps each feature ID to its candidates in the experimental order. Every entry has these fields.
+Run `spectral-matcher rank-sirius --config rank.toml`. The output records the applied `min_bonus_rank`, repeats `features` unchanged and adds `lotus_order`, which maps each feature ID to its candidates in the experimental order. Every entry has these fields.
 
 | Field | Content |
 | --- | --- |
 | `row` | zero-based index into the feature's `features` array |
 | `structurePerIdRank` | native rank of that row |
 | `rank_term` | spectral term in `[0, 1)` derived from the native order |
-| `taxonomic_bonus` | integer score of the deepest rank shared with the source taxon, from 1 for domain to 10 for varietas, or 0 |
+| `taxonomic_bonus` | integer score of the deepest rank shared with the source taxon, from 1 for domain to 10 for varietas, or 0 when no rank is shared or the deepest shared rank is broader than `min_bonus_rank` |
 | `combined_score` | `rank_term` plus `taxonomic_bonus` |
 | `matched_shared_rank`, `matched_organism_name`, `matched_organism_wikidata`, `matched_lotus_inchikey`, `matched_lotus_structure_wikidata`, `matched_lotus_reference_wikidata`, `matched_lotus_reference_doi` | the selected LOTUS biosource row, with the meaning these fields have in search JSON, or `null` |
 

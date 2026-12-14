@@ -1297,3 +1297,270 @@ top_k = 5
     assert!(edges_csv.contains("1,2,"));
     let _ = fs::remove_dir_all(dir);
 }
+
+const MINIMUM_LOTUS: &str = concat!(
+    "structure_inchikey,structure_wikidata,organism_wikidata,organism_name,reference_wikidata,reference_doi,organism_taxonomy_01domain,organism_taxonomy_02kingdom,organism_taxonomy_03phylum,organism_taxonomy_04class,organism_taxonomy_05order,organism_taxonomy_06family,organism_taxonomy_07tribe,organism_taxonomy_08genus,organism_taxonomy_09species,organism_taxonomy_10varietas\n",
+    "AAAAAAAAAAAAAA-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q19,http://www.wikidata.org/entity/Q1,Withania somnifera,NA,NA,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Solanales,Solanaceae,NA,Withania,Withania somnifera,NA\n",
+    "BBBBBBBBBBBBBB-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q20,http://www.wikidata.org/entity/Q2,Panax ginseng,NA,NA,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Apiales,Araliaceae,NA,Panax,Panax ginseng,NA\n",
+    "DDDDDDDDDDDDDD-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q22,http://www.wikidata.org/entity/Q4,Streptomyces griseus,NA,NA,Bacteria,NA,Actinomycetota,Actinomycetes,Kitasatosporales,Streptomycetaceae,NA,Streptomyces,Streptomyces griseus,NA\n",
+);
+
+struct MinimumRankRuns {
+    search: std::process::Output,
+    rank: std::process::Output,
+}
+
+/// Runs `search` and `rank-sirius` on one feature of a sample from `source_taxon`.
+///
+/// Library entry `exact` (index 0, SIRIUS rank 1) carries the query's spectrum and is known from a bacterium. Entry `shallow` (index 1, SIRIUS rank 2) carries a poorer spectrum and is known from Panax ginseng.
+fn minimum_rank_runs(
+    directory: &std::path::Path,
+    source_taxon: &str,
+    minimum: Option<&str>,
+) -> MinimumRankRuns {
+    let minimum_line = minimum.map_or_else(String::new, |minimum| {
+        format!("min_bonus_rank = '{minimum}'\n")
+    });
+    fs::write(
+        directory.join("query.mgf"),
+        "BEGIN IONS\nFEATURE_ID=1\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("library.mgf"),
+        "BEGIN IONS\nNAME=exact\nINCHIKEY=DDDDDDDDDDDDDD-UHFFFAOYSA-N\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n\
+         BEGIN IONS\nNAME=shallow\nINCHIKEY=BBBBBBBBBBBBBB-UHFFFAOYSA-N\nPEPMASS=100\n10 100\n21 80\n35 30\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(directory.join("lotus.csv"), MINIMUM_LOTUS).unwrap();
+    fs::write(
+        directory.join("metadata.csv"),
+        format!("filename,sample_type,source_taxon\nw.mzML,sample,{source_taxon}\n"),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("quant.csv"),
+        "row ID,row m/z,w.mzML Peak area\n1,100,42\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("search.toml"),
+        format!(
+            r#"[[jobs]]
+name = "withanolides"
+query_mgf = "query.mgf"
+library_mgf = "library.mgf"
+output_json = "search.json"
+
+[jobs.parse]
+identifier = "FEATURE_ID"
+library_identifier = "INCHIKEY"
+min_peaks = 1
+
+[jobs.search]
+metric = "LinearCosine"
+precursor_mz_tolerance = 0.1
+fragment_mz_tolerance = 0.2
+mz_power = 0.0
+intensity_power = 1.0
+top_n_peaks = 3
+min_matched_peaks = 1
+min_similarity_threshold = 0.0
+top_n = 5
+
+[jobs.taxonomy]
+lotus_csv = "lotus.csv"
+feature_quant_csv = "quant.csv"
+sample_metadata_csv = "metadata.csv"
+taxon_column = "source_taxon"
+{minimum_line}"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("candidates.json"),
+        serde_json::json!({"features": {"1": [
+            {"structurePerIdRank": 1, "CSI:FingerIDScore": "-10", "InChIkey2D": "DDDDDDDDDDDDDD", "formulaId": "11"},
+            {"structurePerIdRank": 2, "CSI:FingerIDScore": "-80", "InChIkey2D": "BBBBBBBBBBBBBB", "formulaId": "12"}
+        ]}})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("source_taxa.tsv"),
+        format!("mappingFeatureId\tsource_taxon\n1\t{source_taxon}\n"),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("rank.toml"),
+        format!("candidates_json = 'candidates.json'\nlotus_csv = 'lotus.csv'\nsource_taxa_tsv = 'source_taxa.tsv'\noutput_json = 'ranked.json'\n{minimum_line}"),
+    )
+    .unwrap();
+    let run = |command: &str, config: &str| {
+        Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+            .current_dir(directory)
+            .args([command, "--config", config])
+            .output()
+            .unwrap()
+    };
+    MinimumRankRuns {
+        search: run("search", "search.toml"),
+        rank: run("rank-sirius", "rank.toml"),
+    }
+}
+
+/// Projects each row of `rows` onto `fields`, moving the values out.
+fn project(rows: &mut serde_json::Value, fields: [&str; 4]) -> serde_json::Value {
+    rows.as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .map(|row| serde_json::Value::from(fields.map(|field| row[field].take())))
+        .collect()
+}
+
+/// Reads the search hits as [library index, taxonomic score, shared rank, organism] rows and the recorded minimum.
+fn minimum_rank_search(directory: &std::path::Path) -> (serde_json::Value, serde_json::Value) {
+    let mut parsed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(directory.join("search.json")).unwrap()).unwrap();
+    let hits = project(
+        &mut parsed["result"]["hits"],
+        [
+            "library_index",
+            "taxonomic_score",
+            "matched_shared_rank",
+            "matched_organism_name",
+        ],
+    );
+    (hits, parsed["taxonomy"]["min_bonus_rank"].take())
+}
+
+/// Reads the LOTUS order as [native row, bonus, shared rank, organism] rows and the recorded minimum.
+fn minimum_rank_order(directory: &std::path::Path) -> (serde_json::Value, serde_json::Value) {
+    let mut ranked = sirius_fixture_artifact(&directory.join("ranked.json"));
+    let order = project(
+        &mut ranked["lotus_order"]["1"],
+        [
+            "row",
+            "taxonomic_bonus",
+            "matched_shared_rank",
+            "matched_organism_name",
+        ],
+    );
+    (order, ranked["min_bonus_rank"].take())
+}
+
+#[test]
+fn minimum_bonus_rank_withholds_the_bonus_from_broader_matches_and_keeps_their_evidence() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let runs = minimum_rank_runs(directory, "Withania somnifera", Some("family"));
+    assert!(runs.search.status.success(), "{:?}", runs.search);
+    assert!(runs.rank.status.success(), "{:?}", runs.rank);
+
+    let (hits, recorded) = minimum_rank_search(directory);
+    assert_eq!(
+        hits,
+        serde_json::json!([
+            [0, 0.0, null, "Streptomyces griseus"],
+            [1, 0.0, "class", "Panax ginseng"]
+        ])
+    );
+    assert_eq!(recorded, "family");
+
+    let (order, recorded) = minimum_rank_order(directory);
+    assert_eq!(
+        order,
+        serde_json::json!([
+            [0, 0, null, "Streptomyces griseus"],
+            [1, 0, "class", "Panax ginseng"]
+        ])
+    );
+    assert_eq!(recorded, "family");
+}
+
+#[test]
+fn minimum_bonus_rank_at_or_above_the_match_keeps_the_default_order() {
+    for (minimum, recorded_minimum) in [
+        (None, "domain"),
+        (Some("domain"), "domain"),
+        (Some("class"), "class"),
+    ] {
+        let scratch = sirius_directory();
+        let directory = scratch.path();
+        let runs = minimum_rank_runs(directory, "Withania somnifera", minimum);
+        assert!(runs.search.status.success(), "{:?}", runs.search);
+        assert!(runs.rank.status.success(), "{:?}", runs.rank);
+
+        let (hits, recorded) = minimum_rank_search(directory);
+        assert_eq!(
+            hits,
+            serde_json::json!([
+                [1, 4.0, "class", "Panax ginseng"],
+                [0, 0.0, null, "Streptomyces griseus"]
+            ]),
+            "{minimum:?}"
+        );
+        assert_eq!(recorded, recorded_minimum);
+
+        let (order, recorded) = minimum_rank_order(directory);
+        assert_eq!(
+            order,
+            serde_json::json!([
+                [1, 4, "class", "Panax ginseng"],
+                [0, 0, null, "Streptomyces griseus"]
+            ]),
+            "{minimum:?}"
+        );
+        assert_eq!(recorded, recorded_minimum);
+    }
+}
+
+#[test]
+fn minimum_bonus_rank_keeps_the_bonus_of_matches_at_or_below_it() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let runs = minimum_rank_runs(directory, "Panax ginseng", Some("family"));
+    assert!(runs.search.status.success(), "{:?}", runs.search);
+    assert!(runs.rank.status.success(), "{:?}", runs.rank);
+
+    let (hits, _) = minimum_rank_search(directory);
+    assert_eq!(
+        hits,
+        serde_json::json!([
+            [1, 9.0, "species", "Panax ginseng"],
+            [0, 0.0, null, "Streptomyces griseus"]
+        ])
+    );
+    let (order, _) = minimum_rank_order(directory);
+    assert_eq!(
+        order,
+        serde_json::json!([
+            [1, 9, "species", "Panax ginseng"],
+            [0, 0, null, "Streptomyces griseus"]
+        ])
+    );
+}
+
+#[test]
+fn minimum_bonus_rank_rejects_an_unknown_rank_naming_the_job() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    let runs = minimum_rank_runs(directory, "Withania somnifera", Some("Family"));
+    assert!(!runs.search.status.success());
+    let stderr = String::from_utf8_lossy(&runs.search.stderr);
+    assert!(stderr.contains("withanolides"), "{stderr}");
+    assert!(
+        stderr.contains("unknown taxonomic rank \"Family\""),
+        "{stderr}"
+    );
+    assert!(!directory.join("search.json").exists());
+
+    assert!(!runs.rank.status.success());
+    let stderr = String::from_utf8_lossy(&runs.rank.stderr);
+    assert!(stderr.contains("rank.toml"), "{stderr}");
+    assert!(
+        stderr.contains("unknown taxonomic rank \"Family\""),
+        "{stderr}"
+    );
+    assert!(!directory.join("ranked.json").exists());
+}

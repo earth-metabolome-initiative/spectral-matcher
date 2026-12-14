@@ -529,6 +529,7 @@ mod tests {
                 lotus_csv_text: None,
                 lotus_csv_path: None,
                 feature_sources: None,
+                min_bonus_rank: crate::taxonomy::default_min_bonus_rank(),
             }),
             query_key: SearchQueryKey::FeatureId,
             query_spectra,
