@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use spectral_matcher::taxonomy::{
-    LotusMetadataIndex, TaxonomicMatch, TaxonomicRank, TaxonomyLineage, load_lotus_path,
-    short_inchikey,
+    LotusMetadataIndex, TaxonomicMatch, TaxonomicRank, TaxonomyLineage, default_min_bonus_rank,
+    load_lotus_path, short_inchikey,
 };
 
 use super::sirius::{Artifact, Candidate, open_table};
@@ -21,10 +21,13 @@ struct Job {
     lotus_csv: PathBuf,
     source_taxa_tsv: PathBuf,
     output_json: PathBuf,
+    #[serde(default = "default_min_bonus_rank")]
+    min_bonus_rank: TaxonomicRank,
 }
 
 #[derive(Serialize)]
 struct Ranked<'a> {
+    min_bonus_rank: TaxonomicRank,
     features: &'a BTreeMap<String, Vec<Candidate>>,
     lotus_order: BTreeMap<&'a str, Vec<Entry>>,
 }
@@ -158,13 +161,8 @@ fn source_lineages<'a>(
 struct Placed {
     row: usize,
     score_group: usize,
+    bonus: u8,
     matched: Option<TaxonomicMatch>,
-}
-
-impl Placed {
-    fn bonus(&self) -> u8 {
-        self.matched.as_ref().map_or(0, |matched| matched.score)
-    }
 }
 
 /// Orders one feature's candidates by LOTUS bonus, then score group, then native order.
@@ -172,6 +170,7 @@ fn lotus_order(
     candidates: &[Candidate],
     source: Option<&TaxonomyLineage>,
     lotus: &LotusMetadataIndex,
+    min_bonus_rank: TaxonomicRank,
 ) -> Result<Vec<Entry>> {
     let mut native: Vec<usize> = (0..candidates.len()).collect();
     native.sort_by_key(|&row| candidates[row].rank);
@@ -206,16 +205,19 @@ fn lotus_order(
         placed.push(Placed {
             row,
             score_group: groups - 1,
+            bonus: matched
+                .as_ref()
+                .map_or(0, |matched| matched.bonus(min_bonus_rank)),
             matched,
         });
     }
     // The sort is stable, so ties keep native order.
-    placed.sort_by_key(|placed| (Reverse(placed.bonus()), placed.score_group));
+    placed.sort_by_key(|placed| (Reverse(placed.bonus), placed.score_group));
 
     Ok(placed
         .into_iter()
         .map(|placed| {
-            let bonus = placed.bonus();
+            let bonus = placed.bonus;
             let rank_term = (groups - 1 - placed.score_group) as f64 / groups as f64;
             Entry {
                 row: placed.row,
@@ -256,12 +258,18 @@ pub(super) fn run(path: &Path) -> Result<()> {
         .features
         .iter()
         .map(|(feature, candidates)| {
-            let order = lotus_order(candidates, sources.get(feature.as_str()), &lotus)
-                .with_context(|| format!("feature {feature:?}"))?;
+            let order = lotus_order(
+                candidates,
+                sources.get(feature.as_str()),
+                &lotus,
+                job.min_bonus_rank,
+            )
+            .with_context(|| format!("feature {feature:?}"))?;
             Ok((feature.as_str(), order))
         })
         .collect::<Result<_>>()?;
     let ranked = Ranked {
+        min_bonus_rank: job.min_bonus_rank,
         features: &artifact.features,
         lotus_order,
     };

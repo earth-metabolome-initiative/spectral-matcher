@@ -107,6 +107,8 @@ struct SearchTaxonomyConfig {
     validate_with_otol: bool,
     #[serde(default)]
     otol_context: Option<String>,
+    #[serde(default)]
+    min_bonus_rank: Option<String>,
 }
 
 /// Batch config for one or more network-build jobs.
@@ -691,12 +693,19 @@ fn run_search_job(
                                 .to_string(),
                         ),
                     };
+                let min_bonus_rank = match taxonomy.min_bonus_rank.as_deref() {
+                    Some(text) => text
+                        .parse()
+                        .map_err(|err| format!("{label}: min_bonus_rank: {err}"))?,
+                    None => spectral_matcher::taxonomy::default_min_bonus_rank(),
+                };
                 Ok(spectral_matcher::SearchTaxonomyRequest {
                     query_text: taxonomy.query.unwrap_or_default(),
                     lotus_source_label: taxonomy.lotus_csv.display().to_string(),
                     lotus_csv_text: None,
                     lotus_csv_path: Some(taxonomy.lotus_csv.display().to_string()),
                     feature_sources,
+                    min_bonus_rank,
                 })
             })
             .transpose()?,

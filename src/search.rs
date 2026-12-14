@@ -41,7 +41,9 @@ use crate::network::{SelectedNeighbor, build_network_from_selected_neighbors};
 use crate::similarity::{ComputeParams, MetricScorer, preprocess_spectra_for_metric};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::similarity::{MetricIndex, MetricIndexSearchState};
-use crate::taxonomy::{LotusMetadataIndex, ResolvedLotusQuery, short_inchikey_from_record};
+use crate::taxonomy::{
+    LotusMetadataIndex, ResolvedLotusQuery, TaxonomicRank, short_inchikey_from_record,
+};
 
 /// Parameters controlling library-search filtering and final ranking.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -126,6 +128,7 @@ struct SearchTaxonomyConfig {
     lotus: LotusMetadataIndex,
     query: Option<ResolvedLotusQuery>,
     features: Option<FeatureTaxonomyIndex>,
+    min_bonus_rank: TaxonomicRank,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -351,6 +354,7 @@ fn load_search_taxonomy_config(
         lotus,
         query,
         features,
+        min_bonus_rank: request.min_bonus_rank,
     })
 }
 
@@ -2130,7 +2134,7 @@ fn build_search_candidate(
         });
         match matched {
             Some(matched) => (
-                f64::from(matched.score),
+                f64::from(matched.bonus(taxonomy.min_bonus_rank)),
                 matched.matched_organism_name,
                 matched.matched_organism_wikidata,
                 matched.shared_rank.map(|rank| rank.label().to_string()),
@@ -2411,6 +2415,7 @@ mod tests {
             lotus_csv_text: None,
             lotus_csv_path: Some(path.to_str().expect("UTF-8 temporary path").to_string()),
             feature_sources: None,
+            min_bonus_rank: crate::taxonomy::default_min_bonus_rank(),
         };
         let first = load_search_taxonomy_config(&request).expect("first lookup");
         request.query_text = "Q1".to_string();
@@ -2601,6 +2606,7 @@ mod tests {
                 ),
                 lotus_csv_path: None,
                 feature_sources: None,
+                min_bonus_rank: crate::taxonomy::default_min_bonus_rank(),
             }),
             query_key: Some(SearchQueryKey::FeatureId),
         };
@@ -2695,6 +2701,7 @@ mod tests {
                 ),
                 lotus_csv_path: None,
                 feature_sources: None,
+                min_bonus_rank: crate::taxonomy::default_min_bonus_rank(),
             }),
             query_key: Some(SearchQueryKey::FeatureId),
         };

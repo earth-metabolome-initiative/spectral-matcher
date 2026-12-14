@@ -21,8 +21,10 @@ const TAXONOMY_COLUMN_NAMES: [&str; 10] = [
     "organism_taxonomy_10varietas",
 ];
 
-/// Ordered taxonomy ranks supported by the reranking workflow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Ordered taxonomy ranks supported by the reranking workflow, from broadest to most specific.
+///
+/// The order compares specificity, so `Family < Genus`. Ranks read and write as their [`label`](Self::label).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TaxonomicRank {
     Domain,
     Kingdom,
@@ -98,6 +100,36 @@ impl TaxonomicRank {
             Self::Species => 8,
             Self::Varietas => 9,
         }
+    }
+}
+
+impl std::str::FromStr for TaxonomicRank {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|rank| rank.label() == text)
+            .ok_or_else(|| {
+                format!(
+                    "unknown taxonomic rank {text:?}, expected one of {}",
+                    Self::ALL.map(Self::label).join(", ")
+                )
+            })
+    }
+}
+
+impl serde::Serialize for TaxonomicRank {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.label())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaxonomicRank {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -209,6 +241,7 @@ pub struct OtolTaxonMatch {
 /// Best taxonomic match found for a library candidate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaxonomicMatch {
+    /// Score of the deepest shared rank, used to choose the reported occurrence.
     pub score: u8,
     pub shared_rank: Option<TaxonomicRank>,
     pub matched_organism_name: Option<String>,
@@ -218,6 +251,22 @@ pub struct TaxonomicMatch {
     pub matched_lotus_structure_wikidata: Option<String>,
     pub matched_lotus_reference_wikidata: Option<String>,
     pub matched_lotus_reference_doi: Option<String>,
+}
+
+/// Minimum bonus rank applied when a job names none, under which every shared rank earns its bonus.
+#[must_use]
+pub fn default_min_bonus_rank() -> TaxonomicRank {
+    TaxonomicRank::Domain
+}
+
+impl TaxonomicMatch {
+    /// Bonus this match earns when `minimum` is the broadest shared rank allowed to earn one.
+    #[must_use]
+    pub fn bonus(&self, minimum: TaxonomicRank) -> u8 {
+        self.shared_rank
+            .filter(|rank| *rank >= minimum)
+            .map_or(0, TaxonomicRank::score)
+    }
 }
 
 /// Index built from LOTUS metadata for resolving query taxa and matching candidates.

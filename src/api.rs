@@ -9,6 +9,7 @@ use crate::model::{ParseStats, SpectrumMetadata};
 use crate::network::SpectralNetwork;
 use crate::search::LibrarySearchParams;
 use crate::similarity::ComputeParams;
+use crate::taxonomy::{TaxonomicRank, default_min_bonus_rank};
 
 /// Generic parsing limits applied while reading MGF data.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -158,6 +159,9 @@ pub struct SearchTaxonomyRequest {
     /// Feature intensities and sample taxonomy for per-feature reranking.
     #[serde(default)]
     pub feature_sources: Option<FeatureTaxonomySources>,
+    /// Broadest deepest shared rank that earns a taxonomic bonus. Broader matches stay reported with a bonus of 0.
+    #[serde(default = "default_min_bonus_rank")]
+    pub min_bonus_rank: TaxonomicRank,
 }
 
 /// Inputs joining a feature's positive sample intensities to sample taxonomy.
