@@ -10,7 +10,7 @@ pub mod api;
 pub mod consensus;
 pub mod databases;
 pub mod export;
-mod feature_taxonomy;
+pub mod feature_taxonomy;
 pub mod mgf;
 pub mod model;
 pub mod network;
@@ -26,8 +26,9 @@ pub use api::{
     ConsensusInputSummary, ConsensusMergeParams, ConsensusQueryResult, ConsensusSupportHit,
     FeatureTaxonomySources, HealthResponse, JobCreatedResponse, JobProgress, JobProgressStage,
     JobStatus, JobStatusResponse, MatcherJobResult, MissingPrecursorMz, NetworkArtifact,
-    NetworkBuildParams, NetworkRequest, NetworkSpectrum, ParseConfig, SearchArtifact,
-    SearchArtifactHit, SearchArtifactResult, SearchRequest, SearchTaxonomyRequest,
+    NetworkBuildParams, NetworkRequest, NetworkSpectrum, ParseConfig, PicotoBundleRecord,
+    SearchArtifact, SearchArtifactHit, SearchArtifactResult, SearchRequest, SearchTaxonomyRequest,
+    UnresolvedTaxon,
 };
 /// Post-search consensus fusion across two library-search artifacts.
 pub use consensus::merge_search_artifacts;

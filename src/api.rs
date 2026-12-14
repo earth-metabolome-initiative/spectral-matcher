@@ -161,18 +161,41 @@ pub struct SearchTaxonomyRequest {
 }
 
 /// Inputs joining a feature's positive sample intensities to sample taxonomy.
+///
+/// Intensities come from an MZmine quantification table or from a Picoto batch bundle, never both.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FeatureTaxonomySources {
     #[serde(default)]
     pub quant_csv_text: Option<String>,
     #[serde(default)]
     pub quant_csv_path: Option<String>,
+    /// Directory of a Picoto batch bundle whose `matrix.tsv` and `provenance.json` give the intensities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picoto_bundle_path: Option<String>,
     #[serde(default)]
     pub metadata_csv_text: Option<String>,
     #[serde(default)]
     pub metadata_csv_path: Option<String>,
     /// Taxon-name column used when a metadata row has no populated lineage columns.
     pub taxon_column: String,
+}
+
+/// Picoto batch bundle read for feature sample sources.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PicotoBundleRecord {
+    /// Bundle directory as configured.
+    pub path: String,
+    /// `batch_digest` of the bundle's `provenance.json`.
+    pub batch_digest: String,
+    /// Sample taxa of the bundle's acquisitions that LOTUS lacks, by taxon name.
+    pub unresolved_taxa: Vec<UnresolvedTaxon>,
+}
+
+/// Sample taxon that LOTUS lacks, with the number of features it would have sourced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnresolvedTaxon {
+    pub taxon: String,
+    pub features: usize,
 }
 
 /// Spectrum payload embedded in a network artifact.
@@ -214,6 +237,9 @@ pub struct SearchArtifact {
     pub search: LibrarySearchParams,
     /// Optional taxonomic reranking request applied to this search.
     pub taxonomy: Option<SearchTaxonomyRequest>,
+    /// Picoto batch bundle that gave the features' sample sources, when one was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picoto_bundle: Option<PicotoBundleRecord>,
     /// Query identifier mode used in the exported TSV/JSON rows.
     pub query_key: SearchQueryKey,
     /// Query metadata in original query order.

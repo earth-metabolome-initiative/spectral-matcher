@@ -483,6 +483,95 @@ fn rank_sirius_rejects_invalid_inputs_without_output() {
     assert!(!output.exists());
 }
 
+/// Ranks `rank_candidates` with sample sources from a Picoto bundle of Panax, Withania and QC acquisitions.
+fn rank_sirius_from_bundle(
+    directory: &std::path::Path,
+    matrix_rows: &str,
+    extra: &str,
+) -> std::process::Output {
+    fs::write(
+        directory.join("candidates.json"),
+        rank_candidates().to_string(),
+    )
+    .unwrap();
+    fs::write(directory.join("lotus.csv"), RANK_LOTUS).unwrap();
+    write_picoto_bundle(
+        directory,
+        &format!("batch_feature_id\tmz\taligned_rt_seconds\tarea.p\tarea.q\tarea.w\n{matrix_rows}"),
+        r#"{"batch_digest": "digest", "sources": [{"acquisition_id": "p", "filename": "p.mzML", "sample_type": "sample"}, {"acquisition_id": "q", "filename": "q.mzML", "sample_type": "QC"}, {"acquisition_id": "w", "filename": "w.mzML", "sample_type": "sample"}]}"#,
+    );
+    fs::write(
+        directory.join("metadata.tsv"),
+        "filename\tsample_type\tsource_taxon\np.mzML\tsample\tPanax ginseng\nq.mzML\tQC\tNA\nw.mzML\tsample\tWithania somnifera\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("rank.toml"),
+        format!("candidates_json = 'candidates.json'\nlotus_csv = 'lotus.csv'\npicoto_bundle = 'bundle'\nsample_metadata_csv = 'metadata.tsv'\ntaxon_column = 'source_taxon'\noutput_json = 'out/ranked.json'\n{extra}"),
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["rank-sirius", "--config", "rank.toml"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn rank_sirius_takes_the_best_occurrence_across_the_bundle_samples_of_a_feature() {
+    for (rows, expected) in [
+        ("007\t1\t1\t5\t\t3\n", [(2, 9), (1, 8), (0, 0)]),
+        ("007\t1\t1\t5\t7\t\n", [(2, 9), (1, 4), (0, 0)]),
+        ("007\t1\t1\t\t7\t\n", [(0, 0), (2, 0), (1, 0)]),
+    ] {
+        let scratch = sirius_directory();
+        let directory = scratch.path();
+        let result = rank_sirius_from_bundle(directory, rows, "");
+        assert!(result.status.success(), "{result:?}");
+        let ranked = sirius_fixture_artifact(&directory.join("out/ranked.json"));
+        let order: Vec<_> = ranked["lotus_order"]["007"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["row"].as_u64().unwrap(),
+                    entry["taxonomic_bonus"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(order, expected, "{rows:?}");
+        assert_eq!(ranked["lotus_order"]["7"], serde_json::json!([]));
+        assert_eq!(
+            ranked["picoto_bundle"],
+            serde_json::json!({"path": "bundle", "batch_digest": "digest", "unresolved_taxa": []})
+        );
+    }
+}
+
+#[test]
+fn rank_sirius_takes_either_a_source_table_or_a_picoto_bundle() {
+    let scratch = sirius_directory();
+    let directory = scratch.path();
+    fs::write(
+        directory.join("source_taxa.tsv"),
+        "mappingFeatureId\tsource_taxon\n",
+    )
+    .unwrap();
+    let result = rank_sirius_from_bundle(
+        directory,
+        "007\t1\t1\t5\t\t3\n",
+        "source_taxa_tsv = 'source_taxa.tsv'\n",
+    );
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("give either source_taxa_tsv, or picoto_bundle with sample_metadata_csv"),
+        "{result:?}"
+    );
+    assert!(!directory.join("out/ranked.json").exists());
+}
+
 /// Produces a tiny one-spectrum MGF payload for CLI fixture generation.
 fn sample_mgf(name: &str) -> String {
     format!(
@@ -530,6 +619,7 @@ fn write_search_artifact(
             top_n: 20,
         },
         taxonomy: None,
+        picoto_bundle: None,
         query_key: SearchQueryKey::FeatureId,
         query_spectra: queries,
         library_spectra,
@@ -1078,6 +1168,206 @@ fn search_cli_rejects_taxonomy_tables_with_merged_or_truncated_rows() {
         assert!(
             String::from_utf8_lossy(&result.stderr).contains(expected),
             "{result:?}"
+        );
+        assert!(!directory.join("search.json").exists());
+    }
+}
+
+const BUNDLE_LOTUS: &str = concat!(
+    "structure_inchikey,structure_wikidata,organism_wikidata,organism_name,reference_wikidata,reference_doi,organism_taxonomy_01domain,organism_taxonomy_02kingdom,organism_taxonomy_03phylum,organism_taxonomy_04class,organism_taxonomy_05order,organism_taxonomy_06family,organism_taxonomy_07tribe,organism_taxonomy_08genus,organism_taxonomy_09species,organism_taxonomy_10varietas\n",
+    "AAAAAAAAAAAAAA-UHFFFAOYSA-N,http://www.wikidata.org/entity/Q19,http://www.wikidata.org/entity/Q1,Withania somnifera,NA,NA,Eukaryota,Archaeplastida,Streptophyta,Magnoliopsida,Solanales,Solanaceae,NA,Withania,Withania somnifera,NA\n",
+);
+const BUNDLE_PROVENANCE: &str = r#"{"schema_version": 1, "batch_digest": "demo", "sources": [{"acquisition_id": "run-001", "filename": "w.mzML", "raw_path": "w.mzML", "sample_type": "sample"}, {"acquisition_id": "run-002", "filename": "blank.mzML", "raw_path": "blank.mzML", "sample_type": "blank"}]}"#;
+const BUNDLE_METADATA: &str = "filename\tsample_type\tsource_taxon\nw.mzML\tsample\tWithania somnifera\nblank.mzML\tblank\tNA\n";
+const MATRIX_HEADER: &str =
+    "batch_feature_id\tmz\taligned_rt_seconds\tarea.run-001\tarea.run-002\n";
+
+/// Writes the members of a Picoto batch bundle that carry sample occurrences.
+fn write_picoto_bundle(directory: &std::path::Path, matrix: &str, provenance: &str) {
+    let bundle = directory.join("bundle");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::write(bundle.join("matrix.tsv"), matrix).unwrap();
+    fs::write(bundle.join("provenance.json"), provenance).unwrap();
+}
+
+/// Searches feature BF1-demo-1 against one Withania spectrum, with sample sources from `bundle/`.
+fn bundle_search(
+    directory: &std::path::Path,
+    metadata: &str,
+    extra_taxonomy: &str,
+) -> std::process::Output {
+    fs::write(
+        directory.join("query.mgf"),
+        "BEGIN IONS\nFEATURE_ID=BF1-demo-1\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("library.mgf"),
+        "BEGIN IONS\nNAME=withania\nINCHIKEY=AAAAAAAAAAAAAA-UHFFFAOYSA-N\nPEPMASS=100\n10 100\n20 80\n30 50\nEND IONS\n",
+    )
+    .unwrap();
+    fs::write(directory.join("lotus.csv"), BUNDLE_LOTUS).unwrap();
+    fs::write(directory.join("metadata.tsv"), metadata).unwrap();
+    fs::write(
+        directory.join("search.toml"),
+        format!(
+            r#"[[jobs]]
+query_mgf = "query.mgf"
+library_mgf = "library.mgf"
+output_json = "search.json"
+
+[jobs.parse]
+identifier = "FEATURE_ID"
+library_identifier = "INCHIKEY"
+min_peaks = 1
+
+[jobs.search]
+metric = "LinearCosine"
+precursor_mz_tolerance = 0.1
+fragment_mz_tolerance = 0.2
+mz_power = 0.0
+intensity_power = 1.0
+top_n_peaks = 3
+min_matched_peaks = 1
+min_similarity_threshold = 0.0
+top_n = 5
+
+[jobs.taxonomy]
+lotus_csv = "lotus.csv"
+picoto_bundle = "bundle"
+sample_metadata_csv = "metadata.tsv"
+taxon_column = "source_taxon"
+{extra_taxonomy}"#
+        ),
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spectral-matcher"))
+        .current_dir(directory)
+        .args(["search", "--config", "search.toml"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn search_cli_reads_sample_sources_from_a_picoto_bundle() {
+    for (areas, taxonomic_score, shared_rank) in [
+        ("42.0\t", 9.0, serde_json::json!("species")),
+        ("\t42.0", 0.0, serde_json::Value::Null),
+        ("0\t42.0", 0.0, serde_json::Value::Null),
+    ] {
+        let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let directory = scratch.path();
+        write_picoto_bundle(
+            directory,
+            &format!("{MATRIX_HEADER}BF1-demo-1\t100.0\t60.0\t{areas}\n"),
+            BUNDLE_PROVENANCE,
+        );
+        let result = bundle_search(directory, BUNDLE_METADATA, "");
+        assert!(result.status.success(), "{result:?}");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(directory.join("search.json")).unwrap())
+                .unwrap();
+        let hit = &parsed["result"]["hits"][0];
+        assert_eq!(hit["taxonomic_score"], taxonomic_score, "{areas:?}");
+        assert_eq!(hit["matched_shared_rank"], shared_rank, "{areas:?}");
+        assert_eq!(
+            parsed["picoto_bundle"],
+            serde_json::json!({"path": "bundle", "batch_digest": "demo", "unresolved_taxa": []})
+        );
+    }
+}
+
+#[test]
+fn search_cli_reports_sample_taxa_that_lotus_lacks_in_a_picoto_bundle() {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let directory = scratch.path();
+    write_picoto_bundle(
+        directory,
+        &format!(
+            "{MATRIX_HEADER}BF1-demo-1\t100.0\t60.0\t42.0\t\nBF1-demo-2\t100.0\t60.0\t1.0\t3.0\nBF1-demo-3\t100.0\t60.0\t\t3.0\n"
+        ),
+        BUNDLE_PROVENANCE,
+    );
+    let result = bundle_search(
+        directory,
+        "filename\tsample_type\tsource_taxon\nw.mzML\tsample\tWithania somnifer\nblank.mzML\tblank\tPanax\n",
+        "",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(directory.join("search.json")).unwrap()).unwrap();
+    assert_eq!(parsed["result"]["hits"][0]["taxonomic_score"], 0.0);
+    assert_eq!(
+        parsed["picoto_bundle"]["unresolved_taxa"],
+        serde_json::json!([{"taxon": "Withania somnifer", "features": 2}])
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(
+            "sample taxon \"Withania somnifer\" is absent from LOTUS and sources 2 features"
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn search_cli_rejects_inconsistent_picoto_bundles() {
+    let row = "BF1-demo-1\t100.0\t60.0\t42.0\t\n";
+    for (matrix, provenance, metadata, extra, expected) in [
+        (
+            format!("{MATRIX_HEADER}{row}{row}"),
+            BUNDLE_PROVENANCE.to_string(),
+            BUNDLE_METADATA,
+            "",
+            "matrix.tsv: duplicate batch_feature_id \"BF1-demo-1\"",
+        ),
+        (
+            format!(
+                "{}\tarea.run-003\n{}\t1.0\n",
+                MATRIX_HEADER.trim_end_matches('\n'),
+                row.trim_end_matches('\n')
+            ),
+            BUNDLE_PROVENANCE.to_string(),
+            BUNDLE_METADATA,
+            "",
+            "matrix.tsv: column \"area.run-003\" names an acquisition absent from",
+        ),
+        (
+            format!("{MATRIX_HEADER}BF1-demo-1\t100.0\t60.0\tabc\t\n"),
+            BUNDLE_PROVENANCE.to_string(),
+            BUNDLE_METADATA,
+            "",
+            "matrix.tsv: feature 'BF1-demo-1' has invalid intensity 'abc'",
+        ),
+        (
+            format!("{MATRIX_HEADER}{row}"),
+            BUNDLE_PROVENANCE.replace("blank.mzML", "other.mzML"),
+            BUNDLE_METADATA,
+            "",
+            "provenance.json: filename \"other.mzML\" of acquisition \"run-002\" is absent from the sample metadata",
+        ),
+        (
+            format!("{MATRIX_HEADER}{row}"),
+            BUNDLE_PROVENANCE.replace(r#""batch_digest": "demo", "#, ""),
+            BUNDLE_METADATA,
+            "",
+            "provenance.json: missing field `batch_digest`",
+        ),
+        (
+            format!("{MATRIX_HEADER}{row}"),
+            BUNDLE_PROVENANCE.to_string(),
+            BUNDLE_METADATA,
+            "feature_quant_csv = \"quant.csv\"\n",
+            "sample_metadata_csv takes exactly one of feature_quant_csv and picoto_bundle",
+        ),
+    ] {
+        let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let directory = scratch.path();
+        write_picoto_bundle(directory, &matrix, &provenance);
+        let result = bundle_search(directory, metadata, extra);
+        assert!(!result.status.success(), "{expected}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{expected}: {result:?}"
         );
         assert!(!directory.join("search.json").exists());
     }

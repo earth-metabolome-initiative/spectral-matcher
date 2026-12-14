@@ -100,6 +100,8 @@ struct SearchTaxonomyConfig {
     #[serde(default)]
     feature_quant_csv: Option<PathBuf>,
     #[serde(default)]
+    picoto_bundle: Option<PathBuf>,
+    #[serde(default)]
     sample_metadata_csv: Option<PathBuf>,
     #[serde(default)]
     taxon_column: Option<String>,
@@ -637,6 +639,22 @@ fn run_search_config(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Names on standard error each sample taxon of a Picoto bundle that LOTUS lacks, with the number of features it sources.
+#[cfg(not(target_arch = "wasm32"))]
+fn report_unresolved_taxa(label: &str, bundle: &spectral_matcher::PicotoBundleRecord) {
+    for unresolved in &bundle.unresolved_taxa {
+        let noun = if unresolved.features == 1 {
+            "feature"
+        } else {
+            "features"
+        };
+        eprintln!(
+            "{label}: sample taxon {:?} is absent from LOTUS and sources {} {noun}",
+            unresolved.taxon, unresolved.features
+        );
+    }
+}
+
 /// Executes a single search job from a CLI config file.
 #[cfg(not(target_arch = "wasm32"))]
 fn run_search_job(
@@ -672,25 +690,31 @@ fn run_search_job(
         taxonomy: job
             .taxonomy
             .map(|taxonomy| {
-                let feature_sources =
-                    match (taxonomy.feature_quant_csv, taxonomy.sample_metadata_csv) {
-                        (Some(quant), Some(metadata)) => {
-                            Some(spectral_matcher::FeatureTaxonomySources {
-                                quant_csv_text: None,
-                                quant_csv_path: Some(quant.display().to_string()),
-                                metadata_csv_text: None,
-                                metadata_csv_path: Some(metadata.display().to_string()),
-                                taxon_column: taxonomy
-                                    .taxon_column
-                                    .unwrap_or_else(|| "field_taxon_name_unified".to_string()),
-                            })
-                        }
-                        (None, None) => None,
-                        _ => return Err(
-                            "feature_quant_csv and sample_metadata_csv must be provided together"
-                                .to_string(),
-                        ),
-                    };
+                let feature_sources = match (
+                    taxonomy.feature_quant_csv,
+                    taxonomy.picoto_bundle,
+                    taxonomy.sample_metadata_csv,
+                ) {
+                    (None, None, None) => None,
+                    (quant, bundle, Some(metadata)) if quant.is_some() != bundle.is_some() => {
+                        Some(spectral_matcher::FeatureTaxonomySources {
+                            quant_csv_text: None,
+                            quant_csv_path: quant.map(|quant| quant.display().to_string()),
+                            picoto_bundle_path: bundle.map(|bundle| bundle.display().to_string()),
+                            metadata_csv_text: None,
+                            metadata_csv_path: Some(metadata.display().to_string()),
+                            taxon_column: taxonomy.taxon_column.unwrap_or_else(|| {
+                                spectral_matcher::feature_taxonomy::DEFAULT_TAXON_COLUMN
+                                    .to_string()
+                            }),
+                        })
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{label}: sample_metadata_csv takes exactly one of feature_quant_csv and picoto_bundle"
+                        ));
+                    }
+                };
                 Ok(spectral_matcher::SearchTaxonomyRequest {
                     query_text: taxonomy.query.unwrap_or_default(),
                     lotus_source_label: taxonomy.lotus_csv.display().to_string(),
@@ -713,6 +737,9 @@ fn run_search_job(
         format!("{label}: search failed: {err}")
     })?;
     progress.finish("done");
+    if let Some(bundle) = &artifact.picoto_bundle {
+        report_unresolved_taxa(label, bundle);
+    }
     let json = serde_json::to_string_pretty(&artifact)
         .map_err(|err| format!("{label}: failed to serialize JSON output: {err}"))?;
     save_json_to_path(&outputs.json, &json)

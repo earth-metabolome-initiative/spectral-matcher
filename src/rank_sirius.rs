@@ -5,12 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use spectral_matcher::feature_taxonomy::{
+    DEFAULT_TAXON_COLUMN, FeatureTaxonomyIndex, load_feature_taxonomy,
+};
 use spectral_matcher::taxonomy::{
     LotusMetadataIndex, TaxonomicMatch, TaxonomicRank, TaxonomyLineage, load_lotus_path,
     short_inchikey,
 };
+use spectral_matcher::{FeatureTaxonomySources, PicotoBundleRecord};
 
 use super::sirius::{Artifact, Candidate, open_table};
 
@@ -19,7 +23,10 @@ use super::sirius::{Artifact, Candidate, open_table};
 struct Job {
     candidates_json: PathBuf,
     lotus_csv: PathBuf,
-    source_taxa_tsv: PathBuf,
+    source_taxa_tsv: Option<PathBuf>,
+    picoto_bundle: Option<PathBuf>,
+    sample_metadata_csv: Option<PathBuf>,
+    taxon_column: Option<String>,
     output_json: PathBuf,
 }
 
@@ -27,6 +34,14 @@ struct Job {
 struct Ranked<'a> {
     features: &'a BTreeMap<String, Vec<Candidate>>,
     lotus_order: BTreeMap<&'a str, Vec<Entry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    picoto_bundle: Option<&'a PicotoBundleRecord>,
+}
+
+/// Source lineages of each feature, from a feature-to-taxon table or from sample occurrences.
+enum Sources<'a> {
+    Table(HashMap<&'a str, TaxonomyLineage>),
+    Samples(FeatureTaxonomyIndex),
 }
 
 /// One candidate at its position in the LOTUS order of a feature.
@@ -168,9 +183,9 @@ impl Placed {
 }
 
 /// Orders one feature's candidates by LOTUS bonus, then score group, then native order.
-fn lotus_order(
+fn lotus_order<'s>(
     candidates: &[Candidate],
-    source: Option<&TaxonomyLineage>,
+    sources: impl Iterator<Item = &'s TaxonomyLineage> + Clone,
     lotus: &LotusMetadataIndex,
 ) -> Result<Vec<Entry>> {
     let mut native: Vec<usize> = (0..candidates.len()).collect();
@@ -200,9 +215,8 @@ fn lotus_order(
             }
             previous_score = Some(score);
         }
-        let matched = source.and_then(|lineage| {
-            lotus.match_candidate(&short_inchikey(&candidate.connectivity)?, lineage)
-        });
+        let matched = short_inchikey(&candidate.connectivity)
+            .and_then(|short| lotus.match_sources(&short, sources.clone()));
         placed.push(Placed {
             row,
             score_group: groups - 1,
@@ -250,20 +264,59 @@ pub(super) fn run(path: &Path) -> Result<()> {
             .with_context(|| format!("parsing {}", job.candidates_json.display()))?
     };
     let lotus = load_lotus_path(&job.lotus_csv).map_err(anyhow::Error::msg)?;
-    let sources = source_lineages(&job.source_taxa_tsv, &artifact.features, &lotus)
-        .with_context(|| format!("reading {}", job.source_taxa_tsv.display()))?;
+    let sources = match (
+        job.source_taxa_tsv,
+        job.picoto_bundle,
+        job.sample_metadata_csv,
+        job.taxon_column,
+    ) {
+        (Some(table), None, None, None) => Sources::Table(
+            source_lineages(&table, &artifact.features, &lotus)
+                .with_context(|| format!("reading {}", table.display()))?,
+        ),
+        (None, Some(bundle), Some(metadata), taxon_column) => {
+            let index = load_feature_taxonomy(
+                &FeatureTaxonomySources {
+                    quant_csv_text: None,
+                    quant_csv_path: None,
+                    picoto_bundle_path: Some(bundle.display().to_string()),
+                    metadata_csv_text: None,
+                    metadata_csv_path: Some(metadata.display().to_string()),
+                    taxon_column: taxon_column.unwrap_or_else(|| DEFAULT_TAXON_COLUMN.to_owned()),
+                },
+                &lotus,
+            )
+            .map_err(anyhow::Error::msg)?;
+            if let Some(bundle) = index.bundle() {
+                super::report_unresolved_taxa("rank-sirius", bundle);
+            }
+            Sources::Samples(index)
+        }
+        _ => bail!(
+            "give either source_taxa_tsv, or picoto_bundle with sample_metadata_csv and an optional taxon_column"
+        ),
+    };
     let lotus_order = artifact
         .features
         .iter()
         .map(|(feature, candidates)| {
-            let order = lotus_order(candidates, sources.get(feature.as_str()), &lotus)
-                .with_context(|| format!("feature {feature:?}"))?;
+            let order = match &sources {
+                Sources::Table(table) => {
+                    lotus_order(candidates, table.get(feature.as_str()).into_iter(), &lotus)
+                }
+                Sources::Samples(index) => lotus_order(candidates, index.sources(feature), &lotus),
+            }
+            .with_context(|| format!("feature {feature:?}"))?;
             Ok((feature.as_str(), order))
         })
         .collect::<Result<_>>()?;
     let ranked = Ranked {
         features: &artifact.features,
         lotus_order,
+        picoto_bundle: match &sources {
+            Sources::Table(_) => None,
+            Sources::Samples(index) => index.bundle(),
+        },
     };
     write(&job.output_json, &ranked)
         .with_context(|| format!("writing {}", job.output_json.display()))

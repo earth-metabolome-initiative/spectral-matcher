@@ -354,6 +354,11 @@ fn load_search_taxonomy_config(
     })
 }
 
+/// Record of the Picoto bundle that gave the features' sample sources, when one was read.
+fn picoto_bundle(taxonomy: Option<SearchTaxonomyConfig>) -> Option<crate::api::PicotoBundleRecord> {
+    taxonomy?.features?.into_bundle()
+}
+
 /// Shares the immutable LOTUS index across file-based native searches without
 /// retaining an unbounded collection of large reference datasets.
 #[cfg(not(target_arch = "wasm32"))]
@@ -585,6 +590,7 @@ pub fn run_search_request(request: SearchRequest) -> Result<SearchArtifact, Stri
             library_stats: library.stats,
             search: request.search,
             taxonomy: request.taxonomy,
+            picoto_bundle: picoto_bundle(taxonomy),
             query_key,
             query_spectra: queries
                 .spectra
@@ -831,6 +837,7 @@ where
         library_stats: library.stats,
         search: request.search,
         taxonomy: request.taxonomy,
+        picoto_bundle: picoto_bundle(taxonomy),
         query_key,
         query_spectra: queries
             .spectra
@@ -2112,15 +2119,7 @@ fn build_search_candidate(
                     .meta
                     .feature_id
                     .as_deref()
-                    .and_then(|id| features.features.get(id))
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|&sample| {
-                        taxonomy
-                            .lotus
-                            .match_candidate(short, &features.samples[sample])
-                    })
-                    .max_by_key(|matched| matched.score)
+                    .and_then(|id| taxonomy.lotus.match_sources(short, features.sources(id)))
             } else {
                 taxonomy
                     .query

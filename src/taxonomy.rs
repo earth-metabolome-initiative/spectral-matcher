@@ -305,6 +305,18 @@ impl LotusMetadataIndex {
 
         best
     }
+
+    /// Returns the best-scoring match for a short InChIKey across the lineages of a feature's source samples, the last one among equal scores.
+    pub fn match_sources<'a>(
+        &self,
+        short_inchikey: &str,
+        sources: impl IntoIterator<Item = &'a TaxonomyLineage>,
+    ) -> Option<TaxonomicMatch> {
+        sources
+            .into_iter()
+            .filter_map(|lineage| self.match_candidate(short_inchikey, lineage))
+            .max_by_key(|matched| matched.score)
+    }
 }
 
 /// Parses LOTUS metadata from in-memory CSV bytes.

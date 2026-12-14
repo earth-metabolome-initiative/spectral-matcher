@@ -210,7 +210,23 @@ Supply the LOTUS CSV separately and adjust paths for your checkout. Run `cargo r
 
 For each MGF `FEATURE_ID`, the search joins quantification `row ID`, takes **positive** `<filename>.mzML Peak area` values, and joins the filename (without the exact ` Peak area` suffix) to metadata `filename`. Rows with `sample_type` other than `sample` (QC and blanks) do not contribute. The metadata lineage uses `col_domain`, `col_kingdom`, `col_phylum`, `col_class`, `col_order`, `ATTRIBUTE_col_family`, `col_tribe`, `ATTRIBUTE_col_genus`, and `col_species`; when these are absent or empty, the configured `taxon_column` is resolved through LOTUS. Taxonomic score for a candidate is the **maximum deepest shared-rank score across that feature's contributing samples**, without abundance weighting; intensity decides only whether a sample contributes. This retains the matcher's rank score rather than copying the enhancer's count of matching ranks. A missing feature row, zero biological intensities, or unresolved taxonomy gets **no taxonomic bonus**, never a batch-wide fallback. A global `query` and feature sources are mutually exclusive; the legacy single-taxon search remains available for homogeneous queries.
 
-The LOTUS, metadata and quantification tables are read as standard CSV, in which a quotation mark inside a cell is written twice and the cell is enclosed in quotation marks. A row with a line break inside a cell stops the search with its line number, because an unescaped quotation mark at the start of a cell merges the row with those after it. A LOTUS row whose number of cells differs from the header also stops the search.
+The LOTUS, metadata and quantification tables are read as standard CSV, in which a quotation mark inside a cell is written twice and the cell is enclosed in quotation marks. The metadata table is read as tab separated instead when its header line contains a tab. A row with a line break inside a cell stops the search with its line number, because an unescaped quotation mark at the start of a cell merges the row with those after it. A LOTUS row whose number of cells differs from the header also stops the search.
+
+### Per-feature taxonomy from a Picoto batch bundle
+
+A batch written by `picoto batch` replaces the MZmine quantification table. Point `picoto_bundle` at the bundle directory and give the Picoto metadata table, which is tab separated, as `sample_metadata_csv`. Search the bundle's `batch_ms2.mgf` with `identifier = "FEATURE_ID"`.
+
+```toml
+[jobs.taxonomy]
+lotus_csv = "data/lotus/230106_frozen_metadata.csv"
+picoto_bundle = "batch"
+sample_metadata_csv = "metadata.tsv"
+taxon_column = "source_taxon"
+```
+
+Only `matrix.tsv` and `provenance.json` are read from the bundle. A feature occurs in an acquisition when its `area.<acquisition_id>` cell holds a finite number above zero, and an empty cell is no occurrence. The `sources` of `provenance.json` give each acquisition's `filename`, which joins the metadata `filename`. From there the MZmine rules apply unchanged, including that only `sample` rows contribute a taxon. `feature_quant_csv` and `picoto_bundle` exclude each other.
+
+The search stops when `matrix.tsv` has an `area.` column for an acquisition that `provenance.json` lacks, repeats a `batch_feature_id` or holds a value that is not a number, when an acquisition's filename is absent from the metadata, and when `provenance.json` has no `batch_digest`. The search JSON gains a `picoto_bundle` object with the configured `path`, the bundle's `batch_digest` and `unresolved_taxa`. That list holds each `sample` taxon of the bundle's acquisitions that LOTUS does not contain, as `taxon` with the number of `features` occurring in its acquisitions, sorted by taxon. Such a taxon gives no bonus and does not stop the search, and each is also named on standard error, so that a misspelt organism is visible.
 
 After loading the network JSON in `spectral-network-gui`, use **Spectral Search → Load matcher search JSON** to inspect the feature-specific hits. The saved artifacts do not require `cargo run -- serve`.
 
@@ -319,7 +335,20 @@ source_taxa_tsv = "source_taxa.tsv"
 output_json = "out/standards/lotus_ranked.json"
 ```
 
-The file describes one job and all four keys are required. `source_taxa.tsv` is tab-separated with the header `mappingFeatureId` then `source_taxon` and at most one row per feature. Feature IDs are matched as exact text against the `features` keys of `candidates.json`. Each taxon is resolved through the LOTUS CSV without a network lookup, as an organism name, a Wikidata QID or a taxon name at any LOTUS rank. Leave a feature out of the table when no source organism applies to it, as for blank and QC spectra.
+The file describes one job. `candidates_json`, `lotus_csv` and `output_json` are required, and the source taxa come from `source_taxa_tsv` or from a Picoto bundle as described below. `source_taxa.tsv` is tab-separated with the header `mappingFeatureId` then `source_taxon` and at most one row per feature. Feature IDs are matched as exact text against the `features` keys of `candidates.json`. Each taxon is resolved through the LOTUS CSV without a network lookup, as an organism name, a Wikidata QID or a taxon name at any LOTUS rank. Leave a feature out of the table when no source organism applies to it, as for blank and QC spectra.
+
+In place of `source_taxa_tsv`, a Picoto batch bundle gives each feature the taxa of the samples it occurs in, through the reader and rules that `search` applies to `picoto_bundle`. The two commands then agree on the source taxa of every feature. `taxon_column` defaults to `field_taxon_name_unified` as in `search`.
+
+```toml
+candidates_json = "out/standards/candidates.json"
+lotus_csv = "data/lotus/230106_frozen_metadata.csv"
+picoto_bundle = "batch"
+sample_metadata_csv = "metadata.tsv"
+taxon_column = "source_taxon"
+output_json = "out/standards/lotus_ranked.json"
+```
+
+A feature occurring in samples of several taxa takes, for each candidate, the best occurrence across them. A candidate feature absent from `matrix.tsv` has no source taxon. A sample taxon that LOTUS does not contain gives no bonus, is named on standard error with the number of features it sources, and is listed in `picoto_bundle.unresolved_taxa` of the output, which also records the bundle `path` and `batch_digest`.
 
 Run `spectral-matcher rank-sirius --config rank.toml`. The output repeats `features` unchanged and adds `lotus_order`, which maps each feature ID to its candidates in the experimental order. Every entry has these fields.
 
@@ -336,7 +365,7 @@ Candidates are read in native order, by ascending `structurePerIdRank` with sour
 
 An occurrence in an organism that shares no rank with the source taxon is still reported, with `matched_shared_rank` set to `null` and a bonus of 0. Count species-level support on `matched_shared_rank`, never on the presence of an organism name.
 
-The command stops before writing when a file is missing or malformed, when the table names a feature ID absent from `candidates.json`, repeats a feature ID, leaves a taxon blank, gives a taxon that LOTUS does not contain or holds a value with a line break, and when a score reappears after a different score in native order. A ranked file is rejected as `candidates_json`.
+The command stops before writing when a file is missing or malformed, when both or neither of `source_taxa_tsv` and `picoto_bundle` are given, when a bundle fails the checks that `search` applies, when the table names a feature ID absent from `candidates.json`, repeats a feature ID, leaves a taxon blank, gives a taxon that LOTUS does not contain or holds a value with a line break, and when a score reappears after a different score in native order. A ranked file is rejected as `candidates_json`.
 
 ## Load Results In spectral-network-gui
 

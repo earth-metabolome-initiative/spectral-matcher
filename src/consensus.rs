@@ -530,6 +530,7 @@ mod tests {
                 lotus_csv_path: None,
                 feature_sources: None,
             }),
+            picoto_bundle: None,
             query_key: SearchQueryKey::FeatureId,
             query_spectra,
             library_spectra,
